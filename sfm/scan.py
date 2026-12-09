@@ -176,13 +176,123 @@ def _call(model, parts, schema=True, job="scan", think=True, timeout=None, level
     raise UserError(f"The page reader refused the photo ({r.status_code}): {msg[:160]}")
 
 
+# ------------------------------------------------------------------ Claude (main reader), Gemini (backup) — owner, 09 Dec
+CLAUDE_URL = os.environ.get("CLAUDE_URL", "https://api.anthropic.com/v1/messages")
+
+
+def claude_ready():
+    return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+
+def reader_ready(job="scan"):
+    return claude_ready() or gemini_ready(job)
+
+
+def _claude_models():
+    own = [m.strip() for m in os.environ.get("CLAUDE_MODEL", "").split(",") if m.strip()]
+    return own + [m for m in ("claude-sonnet-5-5", "claude-haiku-5-5") if m not in own]
+
+
+def _json_schema(s):
+    """Gemini's schema (OBJECT / STRING …) → JSON Schema for a Claude tool."""
+    if isinstance(s, dict):
+        out = {}
+        for k, v in s.items():
+            if k == "type" and isinstance(v, str):
+                out[k] = v.lower()
+            elif k in ("nullable", "propertyOrdering"):
+                continue
+            else:
+                out[k] = _json_schema(v)
+        return out
+    if isinstance(s, list):
+        return [_json_schema(x) for x in s]
+    return s
+
+
+def _claude_content(parts):
+    content = []
+    for p in parts:
+        if "inline_data" in p:
+            mime = p["inline_data"]["mime_type"].split(";")[0]
+            if mime == "application/pdf":
+                content.append({"type": "document", "source": {"type": "base64", "media_type": mime, "data": p["inline_data"]["data"]}})
+            else:
+                content.append({"type": "image", "source": {"type": "base64", "media_type": mime if mime in (
+                    "image/jpeg", "image/png", "image/webp", "image/gif") else "image/jpeg", "data": p["inline_data"]["data"]}})
+        elif "text" in p:
+            content.append({"type": "text", "text": p["text"]})
+    return content
+
+
+def _claude_call(model, parts, schema, job, timeout):
+    """One Claude Messages call. The answer comes back through a tool, so it is always valid JSON."""
+    sch = schema if isinstance(schema, dict) else (MESSAGE_SCHEMA if job == "message" else SCHEMA) if schema else None
+    body = {"model": model, "max_tokens": 8192, "temperature": 0,
+            "messages": [{"role": "user", "content": _claude_content(parts)}]}
+    if sch:
+        body["tools"] = [{"name": "record", "description": "Record exactly what is written on the page.",
+                          "input_schema": _json_schema(sch)}]
+        body["tool_choice"] = {"type": "tool", "name": "record"}
+    try:
+        r = requests.post(CLAUDE_URL, json=body, timeout=timeout,
+                          headers={"x-api-key": os.environ.get("ANTHROPIC_API_KEY", ""), "anthropic-version": "2023-06-01",
+                                   "content-type": "application/json"})
+    except requests.RequestException:
+        raise _Busy("network")
+    if r.status_code == 200:
+        j = r.json()
+        for b in j.get("content", []):
+            if b.get("type") == "tool_use":
+                return b.get("input") or {}
+        text = "".join(b.get("text", "") for b in j.get("content", []) if b.get("type") == "text")
+        try:
+            return json.loads(re.sub(r"^```(?:json)?|```$", "", text.strip()).strip())
+        except Exception:
+            raise _Busy("unreadable answer")
+    msg = ""
+    try:
+        msg = r.json().get("error", {}).get("message", "")
+    except Exception:
+        pass
+    if r.status_code in (401, 403):
+        raise _Busy(f"key {r.status_code}")          # a bad Claude key must not stop the reading — Gemini takes over
+    raise _Busy(f"{r.status_code} {msg[:80]}")
+
+
+def _claude_ask(parts, job, schema, deadline):
+    import time
+    last = None
+    for model in _claude_models():
+        left = deadline - time.time()
+        if left < 8:
+            break
+        try:
+            out = _claude_call(model, parts, schema, job, timeout=left - 1)
+            out["_model"] = model
+            return out
+        except _Busy as e:
+            last = str(e)
+            if last.startswith("key"):
+                break
+    return None
+
+
 def _ask(parts, job="scan", started=None, schema=True, level=None, budget=None):
     """Try each free model this key has; a busy / limited / retired model falls through to the next one.
     Stops in time (BUDGET) so the request always gets a proper answer before Vercel's 60 s limit."""
     import time
-    if not gemini_ready(job):
-        raise UserError("Page scanning is not set up yet. The owner must add GEMINI_API_KEY in Vercel (see the setup guide).")
+    if not reader_ready(job):
+        raise UserError("Page scanning is not set up yet. The owner must add ANTHROPIC_API_KEY (or GEMINI_API_KEY) in Vercel.")
     started = started or time.time()
+    if claude_ready():                                  # Claude first; Gemini (if set) gets what time is left
+        limit_ = budget or BUDGET
+        share = 0.62 if gemini_ready(job) else 1.0
+        out = _claude_ask(parts, job, schema, started + max(12, limit_ * share))
+        if out is not None:
+            return out
+        if not gemini_ready(job):
+            raise UserError("The reader (Claude) is not answering right now. Press Retry in a minute.")
     have = _available(job)
     models = [m for m in _models(job) if not have or m in have] or _models(job)
     last = ""
@@ -492,7 +602,9 @@ MESSAGE_PROMPT = """Photo of a handwritten credit bill from an Indian fuel stati
 - top_date: the date at the top of the bill next to "Date" (only for reference)
 - total_amount: the number on the TOTAL line at the bottom of the Amount column
 - amounts: every number in the Amount column, top to bottom (not the TOTAL)
-Digits only, no commas. Return JSON only."""
+Write whole rupees only, digits only: no commas, no paise. "52,799.00", "52799=00", "52799/-" and "52,799-00" are
+all 52799. A page total is usually a few thousand to a few lakh rupees — never add the paise digits to the rupees.
+Return JSON only."""
 
 MESSAGE_SCHEMA = {
     "type": "OBJECT",
@@ -525,6 +637,37 @@ def read_bill_total(image_bytes, mime="image/jpeg"):
     return second if bill_summary(second)["ok"] else first
 
 
+def bill_amount(v):
+    """A handwritten bill amount → whole rupees: '52,799.00' / '52799=00' / '52799/-' / '52,799-00' → 52799."""
+    if v is None:
+        return None
+    t = str(v).strip().replace("₹", "").replace(" ", "")
+    t = re.sub(r"(?i)^rs\.?", "", t)
+    t = re.sub(r"/-$|=-?$|-$", "", t)
+    m = re.fullmatch(r"([\d,]+)[.=·:\-]([0-9oO]{1,2})", t)        # rupees + paise written with any separator
+    if m:
+        t = m.group(1)
+    return num(t)
+
+
+def reconcile_amounts(amounts, tot):
+    """Catch paise read into rupees (a total or a line 100× too big — the 'crore' totals). → (amounts, total, fixed)."""
+    vals = [a for a in amounts if a is not None]
+    fixed = []
+    rows = sum(vals, Decimal(0))
+    if tot is not None and rows and abs(tot - rows) > 1:
+        if abs(tot / 100 - rows) <= 1:
+            fixed.append(f"total {tot} read with paise → {rupee(tot / 100)}"); tot = rupee(tot / 100)
+        else:
+            for i, a in enumerate(vals):
+                if a >= 1000 and abs(rows - a + a / 100 - tot) <= 1:
+                    fixed.append(f"line {a} read with paise → {rupee(a / 100)}"); vals[i] = rupee(a / 100); break
+    rows = sum(vals, Decimal(0))
+    if tot is not None and rows and tot > rows * 10:                 # still absurd → trust the lines
+        fixed.append(f"total {tot} does not fit the lines — the sum of the lines {rows} is used"); tot = rows
+    return vals, tot, fixed
+
+
 def bill_summary(raw):
     """One bill page → {label DDMMYY, date, total, rows_sum, ok}. The page TOTAL is used; it is checked against
     the sum of the row amounts (fuel + cash lines)."""
@@ -536,13 +679,13 @@ def bill_summary(raw):
         top = parse_date(raw.get("top_date") or raw.get("bill_date"))
         if d is None:
             d = top
-        rows_sum = sum((num(a) or 0 for a in raw.get("amounts") or []), Decimal(0))
-        tot = num(raw.get("total_amount"))
+        amts, tot, fixed = reconcile_amounts([bill_amount(a) for a in raw.get("amounts") or []], bill_amount(raw.get("total_amount")))
+        rows_sum = sum(amts, Decimal(0))
         total = tot if tot is not None else rows_sum
         return {"date": d, "label": d.strftime("%d%m%y") if d else (raw.get("bill_no") or ""), "bill_no": raw.get("bill_no") or "",
                 "total": rupee(total or 0), "rows_sum": rupee(rows_sum or 0),
                 "ok": tot is not None and bool(raw.get("amounts")) and abs(tot - rows_sum) <= 1, "party": raw.get("party") or "",
-                "top_date": top, "several_dates": len(set(written)) > 1, "no_entry_date": not written}
+                "top_date": top, "several_dates": len(set(written)) > 1, "no_entry_date": not written, "fixed": fixed}
     entries, checks, _ = build_entries(raw)
     d = max((e["date"] for e in entries if e["date"]), default=None) or parse_date(raw.get("bill_date"))
     rows_sum = checks["sum_amount"]

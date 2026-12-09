@@ -342,7 +342,7 @@ def _scan_rows(cur, raw, party_id, challan):
 @bp.route("/transport/scan")
 @login_required("transport_enter")
 def scan():
-    from ..scan import gemini_ready
+    from ..scan import reader_ready as gemini_ready
     d = parse_date(request.args.get("d") or today().isoformat())
     with db.tx() as cur:
         cur.execute("SELECT id, name FROM parties WHERE active ORDER BY name")

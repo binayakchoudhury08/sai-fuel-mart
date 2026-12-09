@@ -4,7 +4,8 @@
 <section class="section"><header><h2>Page reader (Google Gemini, free tier)</h2>
   {% if result %}<span class="badge {{ 'locked' if result.ok else 'stop' }}">{{ 'Working' if result.ok else 'Not working' }}</span>{% endif %}</header>
 <div class="body flush tablewrap"><table><tbody>
-<tr><td>GEMINI_API_KEY in Vercel</td><td>{% if ready %}<span class="match ok">✓ set</span>{% else %}<span class="match bad">✗ not set — follow the setup guide below</span>{% endif %}</td></tr>
+<tr><td>ANTHROPIC_API_KEY (Claude, main reader)</td><td>{% if claude %}<span class="match ok">✓ set</span>{% else %}<span class="match bad">✗ not set — Gemini is used alone</span>{% endif %}</td></tr>
+<tr><td>Reader ready (Claude or GEMINI_API_KEY)</td><td>{% if ready %}<span class="match ok">✓ set</span>{% else %}<span class="match bad">✗ not set — follow the setup guide below</span>{% endif %}</td></tr>
 <tr><td>Models it will try (best first)</td><td>{{ (own_model ~ ', ' if own_model else '') ~ defaults|join(', ') }}</td></tr>
 {% if result %}
 <tr><td>Free models this key can use</td><td>{{ result.models|join(', ') if result.models else '—' }}</td></tr>

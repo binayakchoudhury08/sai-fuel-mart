@@ -530,7 +530,8 @@ def branding():
 @login_required("owner")
 def page_reader():
     import os
-    from ..scan import DEFAULT_MODELS, gemini_ready, test_connection
+    from ..scan import DEFAULT_MODELS, test_connection
+    from ..scan import reader_ready as gemini_ready
     result = test_connection() if request.method == "POST" else None
     with db.tx() as cur:
         cur.execute("""SELECT COUNT(*) FILTER (WHERE created_at::date = CURRENT_DATE) AS today,
@@ -539,7 +540,8 @@ def page_reader():
         usage = cur.fetchone()
         if result is not None:
             audit(cur, "admin", "page_reader", None, f"Page reader test: {'OK ' + str(result.get('chosen')) if result.get('ok') else result.get('error')}")
-    return render_template("admin/page_reader.html", ready=gemini_ready(), result=result, usage=usage,
+    from ..scan import claude_ready
+    return render_template("admin/page_reader.html", ready=gemini_ready(), claude=claude_ready(), result=result, usage=usage,
                            own_model=os.environ.get("GEMINI_MODEL", ""), defaults=DEFAULT_MODELS)
 
 

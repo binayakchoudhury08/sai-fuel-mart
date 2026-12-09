@@ -14,7 +14,7 @@ bp = Blueprint("messages", __name__)
 @bp.route("/bill-message")
 @login_required("transport_enter|bills")
 def index():
-    from ..scan import gemini_ready
+    from ..scan import reader_ready as gemini_ready
     with db.tx() as cur:
         cur.execute("SELECT id, name FROM parties WHERE active ORDER BY name")
         parties = cur.fetchall()
