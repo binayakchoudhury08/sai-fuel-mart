@@ -1,20 +1,85 @@
 {% extends "base.html" %}{% from "_macros.html" import hidden, csrf, void, pager with context %}{% block title %}{{ p.name }}{% endblock %}
 {% block content %}
 {% set here = request.full_path %}
+{% macro src(r) -%}
+{% if r.from_closing %}<span class="badge submitted">Daily Closing</span>{% elif r.kind=='fuel' %}<span class="badge">Slip</span>{% elif r.kind=='lube' %}<span class="badge locked">Oil / lube</span>{% elif r.kind=='cash_advance' %}<span class="badge open">Cash</span>{% elif r.kind=='payment' %}<span class="badge locked">Paid</span>{% endif %}
+{%- endmacro %}
+{% macro row(r, balance_col=True) %}<tr class="{% if r.voided %}void{% endif %}">
+  <td><b>{{ r.business_date|d }}</b><br>{{ src(r) }}</td>
+  <td>{% if r.sl_no %}<small>SL {{ r.sl_no }}</small> {% endif %}{{ KIND[r.kind] }}{% if r.kind=='fuel' %} – <b>{{ r.qty|qty }} L</b> {{ r.fuel_code }} @ ₹{{ r.rate }}{% if r.cash_taken %} + cash ₹{{ r.cash_taken }}{% endif %}{% elif r.kind=='lube' %} – <b>{{ r.lube_name or r.remarks }} × {{ r.qty|qty }}</b>{% elif r.kind=='closing_credit' %} – <b>≈{{ r.qty|qty }} L</b> @ ₹{{ r.rate }}{% endif %}
+    {% if r.kind=='payment' %}{% if r.pay_for %} ({{ r.pay_for }}){% endif %} – {{ r.pay_mode }}{% if r.reference %} ({{ r.reference }}){% endif %} <small>{{ r.receipt_no }}</small>{% endif %}
+    {% if r.remarks and r.kind not in ('lube',) %}<br><small>{{ r.remarks }}</small>{% endif %}
+    {% if r.voided %}<br><small class="keep">Cancelled by {{ r.voided_by }}: {{ r.void_reason }}</small>{% endif %}
+    {% if r.is_legacy %} <span class="badge legacy">old system</span>{% endif %}</td>
+  <td><small>{{ r.vehicle_no }}{% if r.challan_no %} · Ch {{ r.challan_no }}{% endif %}{% if r.slip_no %} · Slip {{ r.slip_no }}{% endif %}</small></td>
+  <td class="num">{{ r.debit|inr if r.debit else '' }}</td><td class="num">{{ r.credit|inr if r.credit else '' }}</td>
+  <td class="num">{% if balance_col and not r.voided %}{{ r.running|inr }}{% endif %}</td>
+  <td class="actions keep">{% if r.kind=='payment' %}<a class="btn small secondary" href="{{ url_for('parties.receipt', tid=r.id) }}">Receipt</a>{% endif %}
+  {% if can('cancel_entries') and not r.voided and r.id %}
+    {% if r.kind in ('fuel','cash_advance','payment') %}<details class="void"><summary style="color:inherit">Edit details</summary>
+      <form method="post" action="{{ url_for('parties.edit_txn_details', tid=r.id) }}">{{ csrf() }}
+      <label>Vehicle</label><input name="vehicle_no" value="{{ r.vehicle_no }}"><label>Challan</label><input name="challan_no" value="{{ r.challan_no }}">
+      <label>Slip</label><input name="slip_no" value="{{ r.slip_no }}"><label>Reference</label><input name="reference" value="{{ r.reference }}">
+      <label>Remarks</label><input name="remarks" value="{{ r.remarks }}"><button class="btn small">Save details</button>
+      <p class="hint">Wrong amount? Cancel the entry and enter it again.</p></form></details>{% endif %}
+    {{ void(url_for('parties.void_txn', tid=r.id), back=here) }}{% endif %}</td>
+</tr>{% endmacro %}
 <div class="pagehead"><div class="grow"><h1>{{ p.name }}</h1>
 <p>{% if p.mobile %}<a href="tel:{{ p.mobile }}">{{ p.mobile }}</a> · {% endif %}{{ p.vehicles }}{% if not p.active %} <span class="badge">inactive</span>{% endif %}</p></div>
-<div class="btnrow">{% if wa %}<a class="btn secondary" href="{{ wa }}" target="_blank" rel="noopener">Send balance on WhatsApp</a>{% endif %}</div></div>
+<div class="btnrow noprint">{% if wa %}<a class="btn secondary small" href="{{ wa }}" target="_blank" rel="noopener">Send balance on WhatsApp</a>{% endif %}
+<a class="btn small" href="{{ url_for('parties.bill', pid=p.id, fmt='pdf', **{'from':start.isoformat(),'to':end.isoformat()}) }}">Statement PDF</a>
+<a class="btn small secondary" href="{{ url_for('parties.bill', pid=p.id, fmt='xlsx', **{'from':start.isoformat(),'to':end.isoformat()}) }}">Excel</a>
+<a class="btn small secondary" href="{{ url_for('parties.index') }}">All parties</a></div></div>
+
+<nav class="btnrow noprint" style="margin-bottom:10px" aria-label="Period">
+{% for k, label in PRESETS %}<a class="btn small {{ '' if preset==k else 'secondary' }}" href="?p={{ k }}{% if show %}&show={{ show }}{% endif %}">{{ label }}</a>{% endfor %}
+<form method="get" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0"><input type="date" name="from" value="{{ start.isoformat() }}" aria-label="From" style="width:auto;min-height:34px;padding:4px 8px"><span class="hint">to</span><input type="date" name="to" value="{{ end.isoformat() }}" aria-label="To" style="width:auto;min-height:34px;padding:4px 8px">{% if show %}<input type="hidden" name="show" value="{{ show }}">{% endif %}<button class="btn small secondary">Show</button></form>
+</nav>
+<p class="hint" style="margin:-4px 0 12px">Showing <b>{{ start|d }}</b> to <b>{{ end|d }}</b> · slips, Daily Closing credit, oil / lube, cash to driver and payments.</p>
 
 <div class="stats">
-  <div><b class="{% if balance > 0 %}neg{% elif balance < 0 %}pos{% endif %}">{{ balance|inr }}</b><span>{{ 'Owes now' if balance >= 0 else 'Advance with us' }}</span></div>
-  <div><b>{{ stmt.totals.debit|inr }}</b><span>Credit given in period</span></div>
-  <div><b>{{ stmt.totals.credit|inr }}</b><span>Received in period</span></div>
-  <div><b>{{ stmt.totals.fuel_qty|qty }} L</b><span>Fuel in period</span></div>
+  <div><b class="{% if balance > 0 %}neg{% elif balance < 0 %}pos{% endif %}">{{ balance|inr }}</b><span>{{ 'Owes now (all time)' if balance >= 0 else 'Advance with us' }}</span></div>
+  <div><b>{{ s.litres|qty }} L</b><span>Diesel taken · {{ s.diesel_days }} day(s){% if s.last_diesel %} · last {{ s.last_diesel|d }}{% endif %}{% if s.closing_litres %}<br>≈{{ s.closing_litres|qty }} L from Daily Closing{% endif %}</span></div>
+  <div><b>{{ s.fuel|inr }}</b><span>Diesel / fuel credit</span></div>
+  <div><b>{{ s.lube|inr }}</b><span>Oil / lube credit{% if s.last_oil %} · last {{ s.last_oil|d }}{% endif %}</span></div>
+  <div><b>{{ s.cash|inr }}</b><span>Cash given to driver</span></div>
+  <div><b>{{ s.paid|inr }}</b><span>Payments received{% if s.last_paid %} · last {{ s.last_paid|d }}{% endif %}</span></div>
   {% if p.credit_limit %}<div><b>{{ p.credit_limit|inr }}</b><span>Credit limit</span></div>{% endif %}
 </div>
 
-<div class="grid2" style="margin-bottom:16px">
-<section class="section"><header><h2>Transport entry (diesel / cash taken)</h2></header><div class="body">
+{% if months %}{% set peak = (months|map(attribute='litres')|max) or 1 %}
+<section class="section"><header><h2>Month by month</h2><span class="hint">tap a month to see its entries</span></header><div class="body flush tablewrap"><table>
+<thead><tr><th>Month</th><th>Diesel taken</th><th class="num">Days</th><th class="num">Fuel credit</th><th class="num">Oil / lube</th><th class="num">Cash</th><th class="num">Total credit</th><th class="num">Paid</th></tr></thead><tbody>
+{% for m in months %}<tr{% if preset=='m' and start.strftime('%Y-%m')==m.ym %} style="background:var(--info-bg)"{% endif %}>
+<td><a href="?m={{ m.ym }}{% if show %}&show={{ show }}{% endif %}"><b>{{ m.label }}</b></a></td>
+<td style="min-width:170px"><div style="display:flex;align-items:center;gap:8px"><div style="flex:1;background:var(--sunk);border-radius:4px;height:10px"><div style="width:{{ ((m.litres / peak) * 100)|round(1) if m.litres > 0 else 0 }}%;background:var(--info);height:10px;border-radius:4px"></div></div><b style="min-width:80px;text-align:right">{{ m.litres|qty }} L</b></div></td>
+<td class="num">{{ m.days or '–' }}</td><td class="num">{{ m.fuel|inr if m.fuel else '–' }}</td><td class="num">{{ m.lube|inr if m.lube else '–' }}</td>
+<td class="num">{{ m.cash|inr if m.cash else '–' }}</td><td class="num"><b>{{ m.credit|inr }}</b></td><td class="num">{{ m.paid|inr if m.paid else '–' }}</td></tr>{% endfor %}
+</tbody></table></div></section>{% endif %}
+
+<section class="section"><header><h2>{{ 'Entries – ' ~ SHOW[show][0] if show else 'Statement' }}</h2>
+<nav class="btnrow noprint" aria-label="Type">{% set base = request.args.to_dict() %}{% set _ = base.pop('page', None) %}{% set _ = base.pop('show', None) %}
+<a class="btn small {{ '' if not show else 'secondary' }}" href="?{{ base|urlencode }}">All</a>
+{% for k, v in SHOW.items() %}<a class="btn small {{ '' if show==k else 'secondary' }}" href="?{{ dict(base, show=k)|urlencode }}">{{ v[0] }}</a>{% endfor %}</nav></header>
+{% if show %}
+<div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Entry</th><th>Vehicle / Challan / Slip</th><th class="num">Debit</th><th class="num">Credit</th><th></th><th></th></tr></thead><tbody>
+{% for r in lines %}{{ row(r, False) }}{% else %}<tr><td colspan="7" class="empty">No {{ SHOW[show][0]|lower }} entries in this period.</td></tr>{% endfor %}</tbody>
+{% set ld = lines|rejectattr('voided')|list %}<tfoot><tr><td colspan="3">{{ ld|length }} entr{{ 'y' if ld|length == 1 else 'ies' }}{% if show=='diesel' %} · {{ s.litres|qty }} L{% endif %}</td><td class="num">{{ ld|sum(attribute='debit')|inr }}</td><td class="num">{{ ld|sum(attribute='credit')|inr }}</td><td></td><td></td></tr></tfoot></table></div>
+{% else %}
+<div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Entry</th><th>Vehicle / Challan / Slip</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th><th></th></tr></thead><tbody>
+<tr><td>{{ start|d if stmt.page == 1 else '' }}</td><td colspan="4"><i>{{ 'Opening balance' if stmt.page == 1 else 'Brought forward from page ' ~ (stmt.page - 1) }}</i></td><td class="num"><b>{{ (stmt.opening if stmt.page == 1 else stmt.page_opening)|inr }}</b></td><td></td></tr>
+{% for r in stmt.rows %}{{ row(r) }}{% else %}<tr><td colspan="7" class="empty">No entries in this period.</td></tr>{% endfor %}</tbody>
+<tfoot><tr><td colspan="3">Closing balance on {{ end|d }} <small>(totals for the whole period)</small></td><td class="num">{{ stmt.totals.debit|inr }}</td><td class="num">{{ stmt.totals.credit|inr }}</td><td class="num">{{ stmt.closing|inr }}</td><td></td></tr></tfoot></table></div>{{ pager(stmt.page, stmt.pages, stmt.count) }}
+{% endif %}
+<div class="btnrow noprint" style="padding:10px 16px"><span class="hint">Transport bill for {{ start.strftime('%b %Y') }}:</span>
+<a class="btn small secondary" href="{{ url_for('transport.download', party=p.id, period='month', month=start.strftime('%Y-%m'), fmt='pdf') }}">PDF</a>
+<a class="btn small secondary" href="{{ url_for('transport.download', party=p.id, period='month', month=start.strftime('%Y-%m'), fmt='xlsx') }}">Excel</a>
+<a class="btn small secondary" href="{{ url_for('transport.download', party=p.id, period='month', month=start.strftime('%Y-%m'), fmt='zip') }}">ZIP</a>
+<a class="btn small secondary" href="{{ url_for('reports.transporters_monthly') }}">All transporters month by month</a></div>
+</section>
+
+<div class="grid2" style="margin-bottom:16px;align-items:start">
+<section class="section"><details class="add" style="border-top:0"{% if not stmt.count %} open{% endif %}><summary>⛽ Transport entry (diesel / cash taken)</summary><div class="body">
 <form method="post" action="{{ url_for('transport.add_entry') }}" data-transport>{{ hidden(request.full_path) }}<input type="hidden" name="party" value="{{ p.id }}">
 <div class="fields">
   <div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
@@ -27,9 +92,9 @@
   <div><label>Challan</label><input name="challan_no"></div><div><label>Slip</label><input name="slip_no"></div>
   <div class="wide"><label>Remarks</label><input name="remarks"></div>
 </div><datalist id="veh">{% for v in p.vehicles.split(',') if v.strip() %}<option value="{{ v.strip() }}">{% endfor %}</datalist>
-<p class="hint" data-tpreview></p><p style="margin-top:10px"><button class="btn">Save transport entry</button></p></form></div></section>
+<p class="hint" data-tpreview></p><p style="margin-top:10px"><button class="btn">Save transport entry</button></p></form></div></details></section>
 
-<section class="section"><header><h2>Receive payment</h2></header><div class="body">
+<section class="section"><details class="add" style="border-top:0"><summary>💰 Receive payment</summary><div class="body">
 <form method="post" action="{{ url_for('parties.add_txn', pid=p.id) }}">{{ hidden() }}<input type="hidden" name="kind" value="payment">
 <div class="fields">
   <div><label>Amount (₹)</label><input name="amount" inputmode="decimal" required class="big"></div>
@@ -48,40 +113,7 @@
   <div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
   <div class="wide"><label>Reason (required)</label><input name="remarks" required></div>
 </div><p style="margin-top:10px"><button class="btn secondary">Save</button></p></form></div></details>{% endif %}
-</div></section></div>
-
-<section class="section"><header><h2>Statement</h2>
-<form class="formrow noprint" method="get" style="flex:0 1 auto">
-  <div><label>From</label><input type="date" name="from" value="{{ start.isoformat() }}"></div>
-  <div><label>To</label><input type="date" name="to" value="{{ end.isoformat() }}"></div>
-  <div style="flex:0"><button class="btn secondary">Show</button></div></form>
-<div class="btnrow noprint"><a class="btn small" href="{{ url_for('transport.download', party=p.id, period='month', month=start.strftime('%Y-%m'), fmt='pdf') }}">Transport bill PDF</a>
-<a class="btn small secondary" href="{{ url_for('transport.download', party=p.id, period='month', month=start.strftime('%Y-%m'), fmt='xlsx') }}">Excel</a>
-<a class="btn small secondary" href="{{ url_for('transport.download', party=p.id, period='month', month=start.strftime('%Y-%m'), fmt='zip') }}">ZIP</a>
-<a class="btn small secondary" href="{{ url_for('parties.bill', pid=p.id, fmt='pdf', **{'from':start.isoformat(),'to':end.isoformat()}) }}" title="Account statement with payments and balance">Statement PDF</a></div></div></header>
-<div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Entry</th><th>Vehicle / Challan / Slip</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th><th></th></tr></thead><tbody>
-<tr><td>{{ start|d if stmt.page == 1 else '' }}</td><td colspan="4"><i>{{ 'Opening balance' if stmt.page == 1 else 'Brought forward from page ' ~ (stmt.page - 1) }}</i></td><td class="num"><b>{{ (stmt.opening if stmt.page == 1 else stmt.page_opening)|inr }}</b></td><td></td></tr>
-{% for r in stmt.rows %}<tr class="{% if r.voided %}void{% endif %}">
-  <td>{{ r.business_date|d }}</td>
-  <td>{% if r.sl_no %}<small>SL {{ r.sl_no }}</small> {% endif %}{{ KIND[r.kind] }}{% if r.kind=='fuel' %} – {{ r.qty }} {{ r.fuel_code }} @ ₹{{ r.rate }}{% if r.cash_taken %} + cash ₹{{ r.cash_taken }}{% endif %}{% elif r.kind=='lube' %} – {{ r.lube_name or r.remarks }} × {{ r.qty }}{% elif r.kind=='closing_credit' %} – ≈{{ r.qty }} L @ ₹{{ r.rate }}{% endif %}
-    {% if r.kind=='payment' %}{% if r.pay_for %} ({{ r.pay_for }}){% endif %} – {{ r.pay_mode }}{% if r.reference %} ({{ r.reference }}){% endif %} <small>{{ r.receipt_no }}</small>{% endif %}
-    {% if r.remarks and r.kind not in ('lube',) %}<br><small>{{ r.remarks }}</small>{% endif %}
-    {% if r.voided %}<br><small class="keep">Cancelled by {{ r.voided_by }}: {{ r.void_reason }}</small>{% endif %}
-    {% if r.is_legacy %} <span class="badge legacy">old system</span>{% endif %}</td>
-  <td><small>{{ r.vehicle_no }}{% if r.challan_no %} · Ch {{ r.challan_no }}{% endif %}{% if r.slip_no %} · Slip {{ r.slip_no }}{% endif %}</small></td>
-  <td class="num">{{ r.debit|inr if r.debit else '' }}</td><td class="num">{{ r.credit|inr if r.credit else '' }}</td>
-  <td class="num">{% if not r.voided %}{{ r.running|inr }}{% endif %}</td>
-  <td class="actions keep">{% if r.kind=='payment' %}<a class="btn small secondary" href="{{ url_for('parties.receipt', tid=r.id) }}">Receipt</a>{% endif %}
-  {% if can('cancel_entries') and not r.voided and r.id %}
-    {% if r.kind in ('fuel','cash_advance','payment') %}<details class="void"><summary style="color:inherit">Edit details</summary>
-      <form method="post" action="{{ url_for('parties.edit_txn_details', tid=r.id) }}">{{ csrf() }}
-      <label>Vehicle</label><input name="vehicle_no" value="{{ r.vehicle_no }}"><label>Challan</label><input name="challan_no" value="{{ r.challan_no }}">
-      <label>Slip</label><input name="slip_no" value="{{ r.slip_no }}"><label>Reference</label><input name="reference" value="{{ r.reference }}">
-      <label>Remarks</label><input name="remarks" value="{{ r.remarks }}"><button class="btn small">Save details</button>
-      <p class="hint">Wrong amount? Cancel the entry and enter it again.</p></form></details>{% endif %}
-    {{ void(url_for('parties.void_txn', tid=r.id), back=here) }}{% endif %}</td>
-</tr>{% endfor %}</tbody>
-<tfoot><tr><td colspan="3">Closing balance on {{ end|d }} <small>(totals for the whole period)</small></td><td class="num">{{ stmt.totals.debit|inr }}</td><td class="num">{{ stmt.totals.credit|inr }}</td><td class="num">{{ stmt.closing|inr }}</td><td></td></tr></tfoot></table></div>{{ pager(stmt.page, stmt.pages, stmt.count) }}</section>
+</div></details></section></div>
 
 {% if can('parties_manage') %}<section class="section"><details class="add" style="border-top:0"><summary>Edit party details</summary><div class="body">
 <form method="post" action="{{ url_for('parties.edit', pid=p.id) }}">{{ csrf() }}<div class="fields">

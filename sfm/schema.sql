@@ -713,6 +713,8 @@ FROM pump.day_credit dc
 LEFT JOIN (SELECT party_id, business_date, SUM(debit) AS amt FROM pump.party_txns
            WHERE NOT voided AND kind IN ('fuel','cash_advance') GROUP BY party_id, business_date) sl
        ON sl.party_id = dc.party_id AND sl.business_date = dc.business_date
-LEFT JOIN LATERAL (SELECT rate FROM pump.fuel_rates fr WHERE fr.fuel_code = 'HSD' AND fr.effective_from <= dc.business_date
-                   ORDER BY fr.effective_from DESC LIMIT 1) r ON TRUE
+LEFT JOIN LATERAL (SELECT rate FROM pump.fuel_rates fr WHERE fr.fuel_code = 'HSD' AND fr.rate > 0
+                   ORDER BY (fr.effective_from <= dc.business_date) DESC,
+                            CASE WHEN fr.effective_from <= dc.business_date THEN fr.effective_from END DESC,
+                            fr.effective_from ASC LIMIT 1) r ON TRUE
 WHERE dc.amount <> COALESCE(sl.amt, 0);

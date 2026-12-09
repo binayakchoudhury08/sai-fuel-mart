@@ -110,27 +110,119 @@ def _period():
     return start, end
 
 
+PRESETS = [("all", "All entries"), ("month", "This month"), ("last", "Last month"), ("3m", "Last 3 months"),
+           ("fy", "This year (Apr–Mar)")]
+SHOW = {"diesel": ("Diesel", ("fuel", "closing_credit")), "oil": ("Oil / lube", ("lube",)),
+        "cash": ("Cash to driver", ("cash_advance",)), "pay": ("Payments", ("payment", "discount", "adjustment"))}
+
+
+def _party_period(cur, pid):
+    """From/To typed → that; a preset → its dates; nothing → ALL entries of the party (so Daily Closing
+    credit of earlier months is never hidden behind 'this month')."""
+    t = today()
+    preset = request.args.get("p") or ("" if request.args.get("from") or request.args.get("to") or request.args.get("m") else "all")
+    if preset == "month":
+        return t.replace(day=1), t, preset
+    if preset == "last":
+        end = t.replace(day=1) - timedelta(days=1)
+        return end.replace(day=1), end, preset
+    if preset == "3m":
+        y, m = t.year, t.month - 2
+        if m < 1:
+            y, m = y - 1, m + 12
+        return t.replace(year=y, month=m, day=1), t, preset
+    if preset == "fy":
+        fy = t.year if t.month >= 4 else t.year - 1
+        return t.replace(year=fy, month=4, day=1), t, preset
+    if preset == "all":
+        cur.execute("SELECT MIN(business_date) AS d FROM party_lines WHERE party_id=%s", (pid,))
+        first = cur.fetchone()["d"] or t.replace(day=1)
+        return min(first, t), t, preset
+    if request.args.get("m"):
+        try:
+            y, m = (int(x) for x in request.args["m"].split("-"))
+            start = t.replace(year=y, month=m, day=1)
+            end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+            return start, min(end, t) if start <= t else end, "m"
+        except Exception:
+            pass
+    start, end = _period()
+    return start, end, ""
+
+
+def _party_summary(cur, pid, start, end):
+    cur.execute("""
+        SELECT COALESCE(SUM(qty) FILTER (WHERE kind IN ('fuel','closing_credit')),0) AS litres,
+               COALESCE(SUM(qty) FILTER (WHERE kind='closing_credit'),0) AS closing_litres,
+               COALESCE(SUM(qty) FILTER (WHERE kind='fuel'),0) AS slip_litres,
+               COALESCE(SUM(debit-credit) FILTER (WHERE kind IN ('fuel','closing_credit')),0) AS fuel,
+               COALESCE(SUM(debit) FILTER (WHERE kind='lube'),0) AS lube,
+               COALESCE(SUM(qty) FILTER (WHERE kind='lube'),0) AS lube_qty,
+               COALESCE(SUM(debit) FILTER (WHERE kind='cash_advance'),0) AS cash,
+               COALESCE(SUM(credit) FILTER (WHERE kind='payment'),0) AS paid,
+               COALESCE(SUM(credit) FILTER (WHERE kind IN ('discount','adjustment')),0)
+                 - COALESCE(SUM(debit) FILTER (WHERE kind='adjustment'),0) AS other,
+               COUNT(DISTINCT business_date) FILTER (WHERE kind IN ('fuel','closing_credit')) AS diesel_days,
+               MAX(business_date) FILTER (WHERE kind IN ('fuel','closing_credit')) AS last_diesel,
+               MAX(business_date) FILTER (WHERE kind='lube') AS last_oil,
+               MAX(business_date) FILTER (WHERE kind='payment') AS last_paid
+        FROM party_lines WHERE party_id=%s AND NOT voided AND business_date BETWEEN %s AND %s""", (pid, start, end))
+    s = dict(cur.fetchone())
+    s["credit"] = Decimal(s["fuel"]) + Decimal(s["lube"]) + Decimal(s["cash"])
+    cur.execute("""
+        SELECT to_char(business_date,'YYYY-MM') AS ym,
+               COALESCE(SUM(qty) FILTER (WHERE kind IN ('fuel','closing_credit')),0) AS litres,
+               COALESCE(SUM(debit-credit) FILTER (WHERE kind IN ('fuel','closing_credit')),0) AS fuel,
+               COALESCE(SUM(debit) FILTER (WHERE kind='lube'),0) AS lube,
+               COALESCE(SUM(debit) FILTER (WHERE kind='cash_advance'),0) AS cash,
+               COALESCE(SUM(credit) FILTER (WHERE kind='payment'),0) AS paid,
+               COUNT(DISTINCT business_date) FILTER (WHERE kind IN ('fuel','closing_credit')) AS days
+        FROM party_lines WHERE party_id=%s AND NOT voided AND kind <> 'opening'
+        GROUP BY ym ORDER BY ym DESC LIMIT 24""", (pid,))
+    months = []
+    for r in cur.fetchall():
+        r = dict(r)
+        r["credit"] = Decimal(r["fuel"]) + Decimal(r["lube"]) + Decimal(r["cash"])
+        y, m = (int(x) for x in r["ym"].split("-"))
+        r["label"] = f"{__import__('calendar').month_abbr[m]} {y}"
+        months.append(r)
+    return s, months
+
+
+def _filtered_lines(cur, pid, start, end, kinds):
+    cur.execute("""SELECT t.*, f.unit, lp.name AS lube_name FROM party_lines t
+                   LEFT JOIN fuels f ON f.code=t.fuel_code LEFT JOIN lube_products lp ON lp.id=t.lube_product_id
+                   WHERE t.party_id=%s AND t.business_date BETWEEN %s AND %s AND t.kind = ANY(%s)
+                   ORDER BY t.business_date DESC, t.from_closing, t.id DESC LIMIT 1000""", (pid, start, end, list(kinds)))
+    return [dict(r) for r in cur.fetchall()]
+
+
 @bp.route("/parties/<int:pid>")
 @login_required("accounts_view")
 def detail(pid):
-    start, end = _period()
     with db.tx() as cur:
         cur.execute("SELECT * FROM parties WHERE id=%s", (pid,))
         p = cur.fetchone()
         if not p:
             abort(404)
+        start, end, preset = _party_period(cur, pid)
         try:
             pg = int(request.args["page"]) if request.args.get("page") else None
         except ValueError:
             pg = None
+        show = request.args.get("show") if request.args.get("show") in SHOW else ""
         stmt = party_statement_page(cur, pid, start, end, page=pg)
+        lines = _filtered_lines(cur, pid, start, end, SHOW[show][1]) if show else None
+        summary, months = _party_summary(cur, pid, start, end)
         balance = party_balance(cur, pid)
         rates = rates_for(cur, today())
         fl = fuels(cur)
         st = settings_map(cur)
     wa = _whatsapp_link(p, balance, st)
     return render_template("parties/detail.html", p=p, stmt=stmt, balance=balance, start=start, end=end,
-                           rates=rates, fuels=fl, PAY_MODES=PAY_MODES, KIND=PARTY_KIND_LABEL, wa=wa)
+                           rates=rates, fuels=fl, PAY_MODES=PAY_MODES, KIND=PARTY_KIND_LABEL, wa=wa,
+                           preset=preset, PRESETS=PRESETS, SHOW=SHOW, show=show, lines=lines, s=summary,
+                           months=months)
 
 
 def _whatsapp_link(p, balance, st):
