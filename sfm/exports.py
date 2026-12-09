@@ -495,3 +495,166 @@ def report_pdf(st, title, subtitle, headers, rows, right_cols=(), totals=None, w
     doc.build(el, onFirstPage=fn, onLaterPages=fn)
     buf.seek(0)
     return buf
+
+
+# ------------------------------------------------------------------ transporters month by month (charts)
+_Z = Decimal(0)
+PALETTE = ["#1D4ED8", "#059669", "#D97706", "#DC2626", "#7C3AED", "#0891B2", "#DB2777", "#65A30D", "#94A3B8"]
+
+
+def _num(v, dec=0):
+    v = Decimal(v or 0)
+    if not v:
+        return "-"
+    return f"{v:,.{dec}f}"
+
+
+def transporter_months_pdf(st, d):
+    from reportlab.graphics.charts.barcharts import HorizontalBarChart, VerticalBarChart
+    from reportlab.graphics.charts.legends import Legend
+    from reportlab.graphics.shapes import Drawing, String
+
+    buf = BytesIO()
+    ps = landscape(A4)
+    width = ps[0] - 40
+    doc = SimpleDocTemplate(buf, pagesize=ps, leftMargin=20, rightMargin=20, topMargin=20, bottomMargin=38,
+                            title="Transporters month by month")
+    ss = getSampleStyleSheet()
+    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12, leading=15, textColor=INK, spaceBefore=6,
+                        spaceAfter=4)
+    note = ParagraphStyle("nt", parent=ss["Normal"], fontSize=8, leading=10, textColor=colors.HexColor("#475467"))
+    months, labels, rows, g = d["months"], d["labels"], d["rows"], d["grand"]
+    span = f"{labels[0]} to {labels[-1]}" if len(labels) > 1 else labels[0]
+    el = _letterhead(st, "TRANSPORTERS — MONTHLY", [span, f"Generated: {now_ist().strftime('%d-%m-%Y %H:%M')}"],
+                     width)
+
+    # headline numbers
+    kp = [["Diesel / fuel taken", "Fuel credit", "Cash advance", "Oil / lube credit", "Total credit", "Payments received"],
+          [f"{_num(g['litres'], 2)} L", "Rs. "+inr(g["fuel"], symbol=False, decimals=0), "Rs. "+inr(g["cash"], symbol=False, decimals=0), "Rs. "+inr(g["lube"], symbol=False, decimals=0), "Rs. "+inr(g["credit"], symbol=False, decimals=0),
+           "Rs. "+inr(g["paid"], symbol=False, decimals=0)]]
+    kt = Table(kp, colWidths=[width / 6] * 6)
+    kt.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, 0), 7.5), ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#667085")),
+                            ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"), ("FONTSIZE", (0, 1), (-1, 1), 12),
+                            ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#D1D5DB")),
+                            ("LINEBEFORE", (1, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
+                            ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC"))]))
+    el += [kt, Spacer(1, 8)]
+
+    if not rows:
+        el.append(Paragraph("No transporter credit or diesel in these months.", ss["Normal"]))
+    else:
+        # chart 1: litres per month, stacked by the biggest transporters
+        top = rows[:8]
+        rest = rows[8:]
+        series = [[float(p["m"].get(m, {}).get("litres", 0) or 0) for m in months] for p in top]
+        names = [p["name"][:22] for p in top]
+        if rest:
+            series.append([float(sum((p["m"].get(m, {}).get("litres", _Z) for p in rest), _Z)) for m in months])
+            names.append(f"Others ({len(rest)})")
+        dw = Drawing(width, 215)
+        dw.add(String(0, 203, "Diesel taken per month (litres) — by transporter", fontName="Helvetica-Bold",
+                      fontSize=10, fillColor=INK))
+        bc = VerticalBarChart()
+        bc.x, bc.y, bc.width, bc.height = 45, 22, width * 0.66, 170
+        bc.data = series
+        bc.categoryAxis.categoryNames = labels
+        bc.categoryAxis.labels.fontName = "Helvetica"
+        bc.categoryAxis.labels.fontSize = 7.5
+        bc.categoryAxis.style = "stacked"
+        bc.valueAxis.labels.fontName = "Helvetica"
+        bc.valueAxis.labels.fontSize = 7
+        bc.valueAxis.valueMin = 0
+        bc.valueAxis.labelTextFormat = lambda v: f"{v:,.0f}"
+        bc.barSpacing = 0
+        bc.groupSpacing = 8
+        for i in range(len(series)):
+            bc.bars[i].fillColor = colors.HexColor(PALETTE[i % len(PALETTE)])
+            bc.bars[i].strokeColor = None
+        dw.add(bc)
+        lg = Legend()
+        lg.x, lg.y = width * 0.66 + 70, 190
+        lg.fontName = "Helvetica"
+        lg.fontSize = 7.5
+        lg.boxAnchor = "nw"
+        lg.columnMaximum = 10
+        lg.dx = lg.dy = 7
+        lg.colorNamePairs = [(colors.HexColor(PALETTE[i % len(PALETTE)]), names[i]) for i in range(len(names))]
+        dw.add(lg)
+        el += [dw, Spacer(1, 6)]
+
+        # chart 2: total credit per transporter (fuel / cash / oil)
+        tc = sorted(rows, key=lambda p: -p["credit"])[:12]
+        h = 30 + 17 * len(tc)
+        dw2 = Drawing(width, h + 22)
+        dw2.add(String(0, h + 10, "Credit taken in the period (Rs.) — fuel, cash advance, oil / lube",
+                       fontName="Helvetica-Bold", fontSize=10, fillColor=INK))
+        hb = HorizontalBarChart()
+        hb.x, hb.y, hb.width, hb.height = 150, 18, width * 0.62, h - 18
+        hb.data = [[float(p[k]) for p in reversed(tc)] for k in ("fuel", "cash", "lube")]
+        hb.categoryAxis.categoryNames = [p["name"][:26] for p in reversed(tc)]
+        hb.categoryAxis.style = "stacked"
+        hb.categoryAxis.labels.fontName = "Helvetica"
+        hb.categoryAxis.labels.fontSize = 7.5
+        hb.valueAxis.labels.fontName = "Helvetica"
+        hb.valueAxis.labels.fontSize = 7
+        hb.valueAxis.valueMin = 0
+        hb.valueAxis.labelTextFormat = lambda v: f"{v:,.0f}"
+        for i, c in enumerate(("#1D4ED8", "#D97706", "#059669")):
+            hb.bars[i].fillColor = colors.HexColor(c)
+            hb.bars[i].strokeColor = None
+        dw2.add(hb)
+        lg2 = Legend()
+        lg2.x, lg2.y = width * 0.62 + 175, h
+        lg2.fontName = "Helvetica"
+        lg2.fontSize = 7.5
+        lg2.boxAnchor = "nw"
+        lg2.colorNamePairs = [(colors.HexColor("#1D4ED8"), "Fuel credit"), (colors.HexColor("#D97706"), "Cash advance"),
+                              (colors.HexColor("#059669"), "Oil / lube")]
+        dw2.add(lg2)
+        el += [dw2]
+
+        # tables
+        def grid(title, key, dec, money_fmt):
+            head = ["Transporter"] + labels + ["Total"]
+            data = [head]
+            for p in rows:
+                vals = [p["m"].get(m, {}).get(key, _Z) for m in months]
+                if not any(vals) and not p[key]:
+                    continue
+                data.append([Paragraph(p["name"], ParagraphStyle("c", parent=ss["Normal"], fontSize=7.4, leading=9))]
+                            + [(inr(v, symbol=False, decimals=0) if money_fmt else _num(v, dec)) if v else "-" for v in vals]
+                            + [inr(p[key], symbol=False, decimals=0) if money_fmt else _num(p[key], dec)])
+            if len(data) == 1:
+                return []
+            data.append(["Total"] + [((inr(d["tot"][m][key], symbol=False, decimals=0) if money_fmt else _num(d["tot"][m][key], dec)) if d["tot"][m][key] else "-")
+                                     for m in months]
+                        + [inr(g[key], symbol=False, decimals=0) if money_fmt else _num(g[key], dec)])
+            first = width * 0.2
+            cw = [first] + [(width - first) / (len(months) + 1)] * (len(months) + 1)
+            t = Table(data, colWidths=cw, repeatRows=1)
+            t.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), INK), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 7.4),
+                ("ALIGN", (1, 0), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#D1D5DB")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F8FAFC")]),
+                ("BACKGROUND", (-1, 1), (-1, -1), colors.HexColor("#EEF2FF")),
+                ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#DCFCE7")),
+                ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"), ("FONTNAME", (-1, 1), (-1, -1), "Helvetica-Bold"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+            return [Spacer(1, 8), Paragraph(title, h2), t]
+
+        el += grid("Diesel / fuel taken (litres)", "litres", 2, False)
+        el += grid("Fuel credit (Rs.) — slips + Daily Closing credit", "fuel", 0, True)
+        el += grid("Cash advance (Rs.)", "cash", 0, True)
+        el += grid("Oil / lube on credit (Rs.)", "lube", 0, True)
+        el += grid("Total credit (Rs.) — fuel + cash + oil", "credit", 0, True)
+        el += grid("Payments received (Rs.)", "paid", 0, True)
+        el += [Spacer(1, 6), Paragraph(
+            "Litres include slip entries and Daily Closing credit (Daily Closing credit not covered by slips is "
+            "converted to litres at that day's HSD rate). Voided entries are left out.", note)]
+    fn = _footer_fn(st, "Transporters monthly", ps)
+    doc.build(el, onFirstPage=fn, onLaterPages=fn)
+    buf.seek(0)
+    return buf

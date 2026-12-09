@@ -457,10 +457,12 @@ def analytics():
                        WHERE m.kind='sale' AND NOT m.voided AND m.business_date BETWEEN %s AND %s
                        GROUP BY p.name ORDER BY q DESC LIMIT 5""", (first, last))
         top_lube = cur.fetchall()
-        cur.execute("""SELECT p.name, SUM(t.debit) AS credit, SUM(t.qty) FILTER (WHERE t.kind='fuel') AS litres
-                       FROM party_txns t JOIN parties p ON p.id=t.party_id
-                       WHERE NOT t.voided AND t.kind IN ('fuel','cash_advance','lube') AND t.business_date BETWEEN %s AND %s
-                       GROUP BY p.name ORDER BY credit DESC LIMIT 6""", (first, last))
+        cur.execute("""SELECT p.id, p.name, SUM(t.debit - t.credit) AS credit,
+                              SUM(t.qty) FILTER (WHERE t.kind IN ('fuel','closing_credit')) AS litres,
+                              SUM(t.debit) FILTER (WHERE t.kind='lube') AS lube
+                       FROM party_lines t JOIN parties p ON p.id=t.party_id
+                       WHERE NOT t.voided AND t.kind IN ('fuel','cash_advance','lube','closing_credit') AND t.business_date BETWEEN %s AND %s
+                       GROUP BY p.id, p.name ORDER BY credit DESC LIMIT 8""", (first, last))
         top_parties = cur.fetchall()
         cur.execute("SELECT COUNT(*) AS n FROM staff WHERE active")
         staff_n = cur.fetchone()["n"]
@@ -615,3 +617,86 @@ def insights():
             data = month_compare(cur, t0)
     return render_template("reports/insights.html", tab=tab, a=a, b=b, d=data,
                            prev_m=(m1 - _td(days=1)).strftime("%Y-%m"), next_m=(m2 + _td(days=1)).strftime("%Y-%m") if m2 < t0 else None)
+
+
+# ------------------------------------------------------------------ transporters month by month
+def _month_list(end_ym, n):
+    y, m = (int(x) for x in end_ym.split("-"))
+    out = []
+    for _ in range(n):
+        out.append(f"{y}-{m:02d}")
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return out[::-1]
+
+
+def transporter_months(cur, end_ym, n=6):
+    """Per party, per month: litres taken (slips + Daily Closing credit), fuel credit ₹, cash advance ₹,
+    oil/lube credit ₹ and payments ₹ — read from party_lines so Daily Closing credit is included."""
+    months = _month_list(end_ym, n)
+    first, _ = month_bounds(months[0])
+    _, last = month_bounds(months[-1])
+    cur.execute("""
+        SELECT p.id, p.name, to_char(t.business_date, 'YYYY-MM') AS ym,
+               COALESCE(SUM(t.qty) FILTER (WHERE t.kind IN ('fuel','closing_credit')), 0) AS litres,
+               COALESCE(SUM(t.debit - t.credit) FILTER (WHERE t.kind IN ('fuel','closing_credit')), 0) AS fuel,
+               COALESCE(SUM(t.debit) FILTER (WHERE t.kind = 'cash_advance'), 0) AS cash,
+               COALESCE(SUM(t.debit) FILTER (WHERE t.kind = 'lube'), 0) AS lube,
+               COALESCE(SUM(t.qty) FILTER (WHERE t.kind = 'lube'), 0) AS lube_qty,
+               COALESCE(SUM(t.credit) FILTER (WHERE t.kind = 'payment'), 0) AS paid
+        FROM party_lines t JOIN parties p ON p.id = t.party_id
+        WHERE NOT t.voided AND t.business_date BETWEEN %s AND %s
+              AND t.kind IN ('fuel','closing_credit','cash_advance','lube','payment')
+        GROUP BY p.id, p.name, ym""", (first, last))
+    keys = ("litres", "fuel", "cash", "lube", "lube_qty", "paid")
+    parties = {}
+    for r in cur.fetchall():
+        p = parties.setdefault(r["id"], {"id": r["id"], "name": r["name"], "m": {},
+                                         **{k: _Z for k in keys}})
+        cell = {k: Decimal(r[k] or 0) for k in keys}
+        cell["credit"] = cell["fuel"] + cell["cash"] + cell["lube"]
+        p["m"][r["ym"]] = cell
+        for k in keys:
+            p[k] += cell[k]
+    rows = []
+    for p in parties.values():
+        p["credit"] = p["fuel"] + p["cash"] + p["lube"]
+        if p["credit"] or p["litres"] or p["paid"]:
+            rows.append(p)
+    rows.sort(key=lambda p: (-p["litres"], -p["credit"], p["name"]))
+    tot = {ym: {k: sum((p["m"].get(ym, {}).get(k, _Z) for p in rows), _Z) for k in keys + ("credit",)}
+           for ym in months}
+    label = lambda ym: f"{calendar.month_abbr[int(ym[5:])]} {ym[:4]}"
+    return {"months": months, "labels": [label(x) for x in months], "rows": rows, "tot": tot,
+            "grand": {k: sum((p[k] for p in rows), _Z) for k in keys + ("credit",)}}
+
+
+def _tm_args():
+    ym = request.args.get("m") or today().strftime("%Y-%m")
+    try:
+        month_bounds(ym)
+        n = max(1, min(24, int(request.args.get("n") or 6)))
+    except Exception:
+        abort(404)
+    return ym, n
+
+
+@bp.route("/analytics/transporters")
+@login_required("reports")
+def transporters_monthly():
+    ym, n = _tm_args()
+    with db.tx() as cur:
+        d = transporter_months(cur, ym, n)
+    return render_template("reports/transporters.html", d=d, ym=ym, n=n)
+
+
+@bp.route("/analytics/transporters.pdf")
+@login_required("reports")
+def transporters_monthly_pdf():
+    from ..exports import transporter_months_pdf
+    ym, n = _tm_args()
+    with db.tx() as cur:
+        d = transporter_months(cur, ym, n)
+        st = settings_map(cur)
+    buf = transporter_months_pdf(st, d)
+    return send_file(buf, mimetype="application/pdf", as_attachment=True,
+                     download_name=f"Transporters_{d['months'][0]}_to_{d['months'][-1]}.pdf")

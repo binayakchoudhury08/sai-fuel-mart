@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% block title %}Transporters month by month{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="grow"><h1>Transporters — month by month</h1>
+<p>{{ d.labels[0] }}{% if d.labels|length > 1 %} to {{ d.labels[-1] }}{% endif %} · litres taken and credit (fuel, cash advance, oil / lube), including Daily Closing credit</p></div>
+<div class="btnrow"><a class="btn" href="{{ url_for('reports.transporters_monthly_pdf', m=ym, n=n) }}">⬇ Download PDF with charts</a></div></div>
+{% include "reports/_tabs.html" %}
+<form class="btnrow noprint" method="get" style="margin-bottom:12px">
+<label>Up to month <input type="month" name="m" value="{{ ym }}"></label>
+<label>Months <select name="n">{% for x in [1,3,6,12,24] %}<option value="{{ x }}" {{ 'selected' if x==n }}>{{ x }}</option>{% endfor %}</select></label>
+<button class="btn small secondary">Show</button>
+<a class="btn small secondary" href="{{ url_for('reports.analytics', m=ym) }}">← Analytics</a></form>
+<div class="stats">
+<div><b>{{ d.grand.litres|qty }} L</b><span>Diesel / fuel taken</span></div>
+<div><b>{{ d.grand.fuel|inr }}</b><span>Fuel credit</span></div>
+<div><b>{{ d.grand.cash|inr }}</b><span>Cash advance</span></div>
+<div><b>{{ d.grand.lube|inr }}</b><span>Oil / lube credit</span></div>
+<div><b>{{ d.grand.credit|inr }}</b><span>Total credit</span></div>
+<div><b>{{ d.grand.paid|inr }}</b><span>Payments received</span></div>
+</div>
+{% set peak = (d.tot.values()|map(attribute='litres')|max) or 1 %}
+<section class="section"><header><h2>Litres per month</h2></header><div class="body">
+{% for ym2 in d.months %}<div style="display:flex;align-items:center;gap:8px;margin:3px 0"><span style="width:80px">{{ d.labels[loop.index0] }}</span>
+<div style="flex:1;background:#EEF2F7;border-radius:4px;height:14px"><div style="width:{{ (d.tot[ym2].litres / peak * 100)|round(1) if d.tot[ym2].litres > 0 else 0 }}%;background:#1D4ED8;height:14px;border-radius:4px"></div></div>
+<b style="width:110px;text-align:right">{{ d.tot[ym2].litres|qty }} L</b></div>{% endfor %}</div></section>
+{% for key, title, money in [('litres','Diesel / fuel taken (litres)', False),('fuel','Fuel credit',True),('cash','Cash advance',True),('lube','Oil / lube on credit',True),('credit','Total credit (fuel + cash + oil)',True),('paid','Payments received',True)] %}
+{% if d.grand[key] %}
+<section class="section"><header><h2>{{ title }}</h2></header><div class="body flush" style="overflow-x:auto"><table>
+<thead><tr><th>Transporter</th>{% for l in d.labels %}<th class="num">{{ l }}</th>{% endfor %}<th class="num">Total</th></tr></thead><tbody>
+{% for p in d.rows if p[key] or p.m.values()|map(attribute=key)|select|list %}<tr><td><a href="{{ url_for('parties.detail', pid=p.id) }}">{{ p.name }}</a></td>
+{% for ym2 in d.months %}{% set v = p.m.get(ym2, {}).get(key, 0) %}<td class="num">{% if v %}{{ v|inr if money else v|qty }}{% else %}–{% endif %}</td>{% endfor %}
+<td class="num"><b>{{ p[key]|inr if money else p[key]|qty }}</b></td></tr>{% endfor %}</tbody>
+<tfoot><tr><td>Total</td>{% for ym2 in d.months %}<td class="num">{{ d.tot[ym2][key]|inr if money else d.tot[ym2][key]|qty }}</td>{% endfor %}<td class="num">{{ d.grand[key]|inr if money else d.grand[key]|qty }}</td></tr></tfoot></table></div></section>
+{% endif %}{% endfor %}
+{% if not d.rows %}<p class="empty">No transporter credit or diesel in these months.</p>{% endif %}
+{% endblock %}
