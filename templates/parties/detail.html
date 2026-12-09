@@ -63,7 +63,7 @@
 <tr><td>{{ start|d if stmt.page == 1 else '' }}</td><td colspan="4"><i>{{ 'Opening balance' if stmt.page == 1 else 'Brought forward from page ' ~ (stmt.page - 1) }}</i></td><td class="num"><b>{{ (stmt.opening if stmt.page == 1 else stmt.page_opening)|inr }}</b></td><td></td></tr>
 {% for r in stmt.rows %}<tr class="{% if r.voided %}void{% endif %}">
   <td>{{ r.business_date|d }}</td>
-  <td>{% if r.sl_no %}<small>SL {{ r.sl_no }}</small> {% endif %}{{ KIND[r.kind] }}{% if r.kind=='fuel' %} – {{ r.qty }} {{ r.fuel_code }} @ ₹{{ r.rate }}{% if r.cash_taken %} + cash ₹{{ r.cash_taken }}{% endif %}{% elif r.kind=='lube' %} – {{ r.lube_name or r.remarks }} × {{ r.qty }}{% endif %}
+  <td>{% if r.sl_no %}<small>SL {{ r.sl_no }}</small> {% endif %}{{ KIND[r.kind] }}{% if r.kind=='fuel' %} – {{ r.qty }} {{ r.fuel_code }} @ ₹{{ r.rate }}{% if r.cash_taken %} + cash ₹{{ r.cash_taken }}{% endif %}{% elif r.kind=='lube' %} – {{ r.lube_name or r.remarks }} × {{ r.qty }}{% elif r.kind=='closing_credit' %} – ≈{{ r.qty }} L @ ₹{{ r.rate }}{% endif %}
     {% if r.kind=='payment' %}{% if r.pay_for %} ({{ r.pay_for }}){% endif %} – {{ r.pay_mode }}{% if r.reference %} ({{ r.reference }}){% endif %} <small>{{ r.receipt_no }}</small>{% endif %}
     {% if r.remarks and r.kind not in ('lube',) %}<br><small>{{ r.remarks }}</small>{% endif %}
     {% if r.voided %}<br><small class="keep">Cancelled by {{ r.voided_by }}: {{ r.void_reason }}</small>{% endif %}
@@ -72,7 +72,7 @@
   <td class="num">{{ r.debit|inr if r.debit else '' }}</td><td class="num">{{ r.credit|inr if r.credit else '' }}</td>
   <td class="num">{% if not r.voided %}{{ r.running|inr }}{% endif %}</td>
   <td class="actions keep">{% if r.kind=='payment' %}<a class="btn small secondary" href="{{ url_for('parties.receipt', tid=r.id) }}">Receipt</a>{% endif %}
-  {% if can('cancel_entries') and not r.voided %}
+  {% if can('cancel_entries') and not r.voided and r.id %}
     {% if r.kind in ('fuel','cash_advance','payment') %}<details class="void"><summary style="color:inherit">Edit details</summary>
       <form method="post" action="{{ url_for('parties.edit_txn_details', tid=r.id) }}">{{ csrf() }}
       <label>Vehicle</label><input name="vehicle_no" value="{{ r.vehicle_no }}"><label>Challan</label><input name="challan_no" value="{{ r.challan_no }}">

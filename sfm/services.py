@@ -23,7 +23,7 @@ DENOMINATIONS = [500, 200, 100, 50, 20, 10, 5, 2, 1]
 PARTY_KIND_LABEL = {
     "opening": "Opening balance", "fuel": "Fuel on credit", "lube": "Lube on credit",
     "cash_advance": "Cash given to driver", "payment": "Payment received",
-    "discount": "Discount", "adjustment": "Adjustment",
+    "discount": "Discount", "adjustment": "Adjustment", "closing_credit": "HSD on credit (Daily Closing)",
 }
 
 
@@ -280,15 +280,15 @@ def party_balances(cur, active_only=False):
                COALESCE(SUM(t.debit)  FILTER (WHERE NOT t.voided), 0) AS total_debit,
                COALESCE(SUM(t.credit) FILTER (WHERE NOT t.voided), 0) AS total_credit,
                COALESCE(SUM(t.debit - t.credit) FILTER (WHERE NOT t.voided), 0) AS balance,
-               COALESCE(SUM(t.debit) FILTER (WHERE NOT t.voided AND t.kind IN ('fuel','cash_advance')), 0) AS fuel_credit,
+               COALESCE(SUM(t.debit) FILTER (WHERE NOT t.voided AND t.kind IN ('fuel','cash_advance','closing_credit')), 0) - COALESCE(SUM(t.credit) FILTER (WHERE NOT t.voided AND t.kind='closing_credit'), 0) AS fuel_credit,
                COALESCE(SUM(t.debit) FILTER (WHERE NOT t.voided AND t.kind='lube'), 0) AS lube_credit,
                COALESCE(SUM(t.credit) FILTER (WHERE NOT t.voided AND t.kind='payment'), 0) AS received,
                COALESCE(SUM(t.credit) FILTER (WHERE NOT t.voided AND t.kind='discount'), 0) AS discounts,
                COALESCE(SUM(t.debit) FILTER (WHERE NOT t.voided AND t.kind='opening'), 0)
                  - COALESCE(SUM(t.credit) FILTER (WHERE NOT t.voided AND t.kind='opening'), 0) AS opening_bal,
                MAX(t.business_date) FILTER (WHERE NOT t.voided AND t.kind='payment') AS last_payment,
-               MAX(t.business_date) FILTER (WHERE NOT t.voided AND t.kind IN ('fuel','lube','cash_advance')) AS last_credit
-        FROM parties p LEFT JOIN party_txns t ON t.party_id = p.id
+               MAX(t.business_date) FILTER (WHERE NOT t.voided AND t.kind IN ('fuel','lube','cash_advance','closing_credit')) AS last_credit
+        FROM parties p LEFT JOIN party_lines t ON t.party_id = p.id
         %s
         GROUP BY p.id ORDER BY p.name
     """ % ("WHERE p.active" if active_only else ""))
@@ -297,10 +297,10 @@ def party_balances(cur, active_only=False):
 
 def party_balance(cur, party_id, before=None):
     if before:
-        cur.execute("""SELECT COALESCE(SUM(debit-credit),0) AS b FROM party_txns
+        cur.execute("""SELECT COALESCE(SUM(debit-credit),0) AS b FROM party_lines
                        WHERE party_id=%s AND NOT voided AND business_date < %s""", (party_id, before))
     else:
-        cur.execute("""SELECT COALESCE(SUM(debit-credit),0) AS b FROM party_txns
+        cur.execute("""SELECT COALESCE(SUM(debit-credit),0) AS b FROM party_lines
                        WHERE party_id=%s AND NOT voided""", (party_id,))
     return Decimal(cur.fetchone()["b"])
 
@@ -312,8 +312,8 @@ def party_statement_page(cur, party_id, start, end, page=None, per_page=200):
     cur.execute("""SELECT COUNT(*) AS n,
                           COALESCE(SUM(debit) FILTER (WHERE NOT voided),0) AS debit,
                           COALESCE(SUM(credit) FILTER (WHERE NOT voided),0) AS credit,
-                          COALESCE(SUM(qty) FILTER (WHERE NOT voided AND kind='fuel'),0) AS fuel_qty
-                   FROM party_txns WHERE party_id=%s AND business_date BETWEEN %s AND %s""", (party_id, start, end))
+                          COALESCE(SUM(qty) FILTER (WHERE NOT voided AND kind IN ('fuel','closing_credit')),0) AS fuel_qty
+                   FROM party_lines WHERE party_id=%s AND business_date BETWEEN %s AND %s""", (party_id, start, end))
     agg = cur.fetchone()
     n = agg["n"]
     pages = max(1, -(-n // per_page))
@@ -322,9 +322,9 @@ def party_statement_page(cur, party_id, start, end, page=None, per_page=200):
         SELECT * FROM (
           SELECT t.*, f.unit, lp.name AS lube_name,
                  %s + SUM(CASE WHEN t.voided THEN 0 ELSE t.debit - t.credit END)
-                      OVER (ORDER BY t.business_date, CASE WHEN t.kind='opening' THEN 0 ELSE 1 END, t.id) AS running,
-                 ROW_NUMBER() OVER (ORDER BY t.business_date, CASE WHEN t.kind='opening' THEN 0 ELSE 1 END, t.id) AS rn
-          FROM party_txns t LEFT JOIN fuels f ON f.code = t.fuel_code
+                      OVER (ORDER BY t.business_date, CASE WHEN t.kind='opening' THEN 0 ELSE 1 END, t.from_closing, t.id) AS running,
+                 ROW_NUMBER() OVER (ORDER BY t.business_date, CASE WHEN t.kind='opening' THEN 0 ELSE 1 END, t.from_closing, t.id) AS rn
+          FROM party_lines t LEFT JOIN fuels f ON f.code = t.fuel_code
           LEFT JOIN lube_products lp ON lp.id = t.lube_product_id
           WHERE t.party_id=%s AND t.business_date BETWEEN %s AND %s) x
         WHERE rn > %s AND rn <= %s ORDER BY rn""",
@@ -342,7 +342,7 @@ def party_statement(cur, party_id, start=None, end=None, include_voided=True):
     """Rows with a running balance computed on the fly — so it is always
     right, even after edits and voids anywhere in the history."""
     opening = party_balance(cur, party_id, before=start) if start else ZERO
-    sql = """SELECT t.*, f.unit, lp.name AS lube_name FROM party_txns t
+    sql = """SELECT t.*, f.unit, lp.name AS lube_name FROM party_lines t
              LEFT JOIN fuels f ON f.code = t.fuel_code
              LEFT JOIN lube_products lp ON lp.id = t.lube_product_id
              WHERE t.party_id=%s"""
@@ -353,7 +353,7 @@ def party_statement(cur, party_id, start=None, end=None, include_voided=True):
         sql += " AND t.business_date <= %s"; params.append(end)
     if not include_voided:
         sql += " AND NOT t.voided"
-    sql += " ORDER BY t.business_date, CASE WHEN t.kind='opening' THEN 0 ELSE 1 END, t.id"
+    sql += " ORDER BY t.business_date, CASE WHEN t.kind='opening' THEN 0 ELSE 1 END, t.from_closing, t.id"
     cur.execute(sql, params)
     rows = cur.fetchall()
     bal = opening
@@ -365,8 +365,8 @@ def party_statement(cur, party_id, start=None, end=None, include_voided=True):
             bal += Decimal(r["debit"]) - Decimal(r["credit"])
             totals["debit"] += Decimal(r["debit"])
             totals["credit"] += Decimal(r["credit"])
-            if r["kind"] == "fuel":
-                totals["fuel_qty"] += Decimal(r["qty"])
+            if r["kind"] in ("fuel", "closing_credit"):
+                totals["fuel_qty"] += Decimal(r["qty"] or 0)
         r["running"] = bal
         out.append(r)
     return {"opening": opening, "rows": out, "closing": bal, "totals": totals}

@@ -694,3 +694,25 @@ ALTER TABLE pump.scan_batches ADD COLUMN IF NOT EXISTS business_date DATE;
 -- v3.30: live Tally sessions driven step by step from WhatsApp
 ALTER TABLE pump.tally_jobs DROP CONSTRAINT IF EXISTS tally_jobs_kind_check;
 ALTER TABLE pump.tally_jobs ADD CONSTRAINT tally_jobs_kind_check CHECK (kind IN ('import','ledger','live'));
+
+-- v3.31: a party's account = its entries + what Daily Closing says it took (owner, 09 Dec).
+-- For each day a transporter's credit total is entered in Daily Closing, the difference from its slip entries
+-- (all of it when no slips were entered) is a line "From Daily Closing" — so the account matches the day's books.
+DROP VIEW IF EXISTS pump.party_lines;
+CREATE VIEW pump.party_lines AS
+SELECT id, party_id, business_date, kind, fuel_code, lube_product_id, qty, rate, debit, credit, pay_mode, reference, vehicle_no, challan_no, slip_no, receipt_no, remarks, created_by, created_at, edited_by, edited_at, voided, void_reason, voided_by, voided_at, is_legacy, cash_taken, sl_no, pay_for, corrected_from, scan_id, FALSE AS from_closing FROM pump.party_txns
+UNION ALL
+SELECT NULL::int, dc.party_id, dc.business_date, 'closing_credit', 'HSD', NULL::int,
+       ROUND((dc.amount - COALESCE(sl.amt, 0)) / NULLIF(r.rate, 0), 2), COALESCE(r.rate, 0),
+       GREATEST(dc.amount - COALESCE(sl.amt, 0), 0), GREATEST(COALESCE(sl.amt, 0) - dc.amount, 0),
+       NULL, '', '', '', '', NULL,
+       CASE WHEN COALESCE(sl.amt, 0) = 0 THEN 'Daily Closing credit ₹' || dc.amount::text
+            ELSE 'Daily Closing credit ₹' || dc.amount::text || ' − slips ₹' || sl.amt::text END,
+       dc.updated_by, dc.updated_at, NULL, NULL, FALSE, NULL, NULL, NULL, FALSE, 0, NULL, NULL, NULL, NULL, TRUE
+FROM pump.day_credit dc
+LEFT JOIN (SELECT party_id, business_date, SUM(debit) AS amt FROM pump.party_txns
+           WHERE NOT voided AND kind IN ('fuel','cash_advance') GROUP BY party_id, business_date) sl
+       ON sl.party_id = dc.party_id AND sl.business_date = dc.business_date
+LEFT JOIN LATERAL (SELECT rate FROM pump.fuel_rates fr WHERE fr.fuel_code = 'HSD' AND fr.effective_from <= dc.business_date
+                   ORDER BY fr.effective_from DESC LIMIT 1) r ON TRUE
+WHERE dc.amount <> COALESCE(sl.amt, 0);
