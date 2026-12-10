@@ -545,7 +545,7 @@ def move(d):
             moved = move_closing(cur, src, dst)
             what = ", ".join(f"{n} {k}" for k, n in moved.items()) or "the day's cash count"
             audit(cur, "update", "day", dst.isoformat(), f"Day moved {src:%d/%m/%Y} → {dst:%d/%m/%Y}: {what}", business_date=dst)
-            audit(cur, "delete", "day", src.isoformat(), f"Day moved to {dst:%d/%m/%Y} — {src:%d/%m/%Y} is now empty", business_date=src)
+            audit(cur, "delete", "day", src.isoformat(), f"Day moved to {dst:%d/%m/%Y}: {what}", business_date=src)
             done.append(f"Daily Closing ({what})")
         if do_tally:
             data, _ = current(cur)
@@ -561,7 +561,7 @@ def move(d):
                 done.append(f"Tally Excel ({what} rows)")
             else:
                 done.append(f"Tally Excel had no rows on {src:%d/%m/%Y}")
-    flash(f"Moved {src:%d/%m/%Y} → {dst:%d/%m/%Y}: " + "; ".join(done) + f". {src:%d/%m/%Y} is now empty.", "success")
+    flash(f"Moved {src:%d/%m/%Y} → {dst:%d/%m/%Y}: " + "; ".join(done) + ".", "success")
     if request.form.get("next") == "tally":
         return redirect(url_for("tally.index", d=dst.isoformat()))
     return redirect(url_for("day.day_view", d=dst.isoformat()))

@@ -291,8 +291,8 @@
   <label><input type="checkbox" name="tally" value="1" checked> Tally Excel</label>
   <button class="btn small danger">Move day</button></form>
 <p class="hint">For a day entered on the wrong date: every reading, credit, collection, expense, lube sale, payment and slip of
-{{ d|d }} moves to the new date (and its Tally Excel rows too), and {{ d|d }} becomes empty. The new date must be empty, and no
-other day can be between the two dates.</p></div></details></section>
+{{ d|d }} moves to the new date (and its Tally Excel rows too), and {{ d|d }} becomes empty. Slips, payments and dips already on the new date stay and the moved day joins them; the new date must not have
+its own closing (readings, collections, credit totals, cash count), and no other day can be between the two dates.</p></div></details></section>
 {% endif %}
 </div>
 {% endblock %}

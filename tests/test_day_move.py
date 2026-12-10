@@ -63,6 +63,8 @@ post("/settings/nozzle", {"name": "HSD-1", "machine_no": "1", "fuel_code": "HSD"
 noz = dict(sql("SELECT name, id FROM pump.nozzles"))
 post("/parties/new", {"name": "SVT Logistics", "opening_balance": "0", "opening_date": "2026-10-01", "credit_limit": "0"})
 pid = sql("SELECT id FROM pump.parties WHERE name='SVT Logistics'")[0][0]
+post("/parties/new", {"name": "BT Transport", "opening_balance": "0", "opening_date": "2026-10-01", "credit_limit": "0"})
+bt = sql("SELECT id FROM pump.parties WHERE name='BT Transport'")[0][0]
 post("/lube/product", {"name": "Servo 4T 1L", "unit": "pcs", "sale_rate": "350", "opening_stock": "10", "reorder_level": "3"})
 lp = sql("SELECT id FROM pump.lube_products")[0][0]
 mode = sql("SELECT id FROM pump.collection_modes WHERE name='PhonePe'")[0][0]
@@ -72,22 +74,28 @@ post(f"/day/{P}/readings", {f"opening_{noz['MS-1']}": "1000", f"closing_{noz['MS
                             f"opening_{noz['HSD-1']}": "2000", f"closing_{noz['HSD-1']}": "2800"})
 post(f"/day/{W}/readings", {f"closing_{noz['MS-1']}": "1900", f"testing_{noz['MS-1']}": "5", f"closing_{noz['HSD-1']}": "3500"})
 check(sql("SELECT COUNT(*) FROM pump.nozzle_readings WHERE business_date=%s", (W,))[0][0] == 2, "2 Nov readings saved")
+# as on the live site: the slips were entered on the right date (1 Nov), the closing on the wrong one (2 Nov)
 sql("""INSERT INTO pump.party_txns (party_id, business_date, kind, fuel_code, qty, rate, debit, sl_no) VALUES (%s,%s,'fuel','HSD',100,90,9000,1);
+       INSERT INTO pump.party_txns (party_id, business_date, kind, fuel_code, qty, rate, debit, sl_no) VALUES (%s,%s,'fuel','HSD',20,90,1800,1);
+       INSERT INTO pump.day_credit (business_date, party_id, amount) VALUES (%s,%s,1800);
+       INSERT INTO pump.tank_dips (business_date, tank_id, volume_l) VALUES (%s,%s,5000), (%s,%s,4800), (%s,%s,9000);
+       INSERT INTO pump.days (business_date, notes) VALUES ('2026-11-01', 'slips entered');
        INSERT INTO pump.party_txns (party_id, business_date, kind, credit, pay_mode, receipt_no) VALUES (%s,%s,'payment',5000,'Cash','R-M1');
        INSERT INTO pump.day_credit (business_date, party_id, amount) VALUES (%s,%s,9000);
        INSERT INTO pump.expenses (business_date, category, description, amount) VALUES (%s,'Staff welfare','Tea',300);
        INSERT INTO pump.lube_moves (product_id, business_date, kind, qty, rate, amount, pay_mode) VALUES (%s,%s,'sale',-2,350,700,'Cash');
        INSERT INTO pump.day_collections (business_date, mode_id, amount) VALUES (%s,%s,20000);
        UPDATE pump.days SET counted_cash=50000, notes='typed on 2 Nov by mistake' WHERE business_date=%s""",
-    (pid, W, pid, W, W, pid, W, lp, W, W, mode, W))
+    (pid, R, bt, W, W, bt, R, tanks["MS"], W, tanks["MS"], W, tanks["HSD"], pid, W, W, pid, W, lp, W, W, mode, W))
 with app.app_context(), db.tx() as cur:
     before = compute_day(cur, W); bal = party_balance(cur, pid)
+check(not before["recon_ok"], "2 Nov: SVT credit total 9000 but its slip is on 1 Nov (same as the live site)")
 sql("UPDATE pump.days SET status='locked', locked_by='boss', locked_at=NOW() WHERE business_date=%s", (W,))
-rows_w = sql("SELECT (SELECT COUNT(*) FROM pump.party_txns WHERE business_date=%s), (SELECT COUNT(*) FROM pump.lube_moves WHERE business_date=%s)", (W, W))[0]
+rows_w = sql("SELECT (SELECT COUNT(*) FROM pump.party_txns WHERE business_date IN (%s,%s)), (SELECT COUNT(*) FROM pump.lube_moves WHERE business_date=%s)", (W, R, W))[0]
 
 print("Refused — nothing moves")
 r = post(f"/day/{W}/move", {"to": P.isoformat(), "closing": "1"})
-check("is not empty" in text(r) and "meter readings" in text(r), "31 Oct already has a day → refused")
+check("already has its own Daily Closing" in text(r) and "meter readings" in text(r), "31 Oct already has a closing → refused")
 r = post(f"/day/{W}/move", {"to": "2026-10-30", "closing": "1"})
 check("between" in text(r), "31 Oct lies between 2 Nov and 30 Oct → refused")
 r = post(f"/day/{W}/move", {"to": "2099-01-01", "closing": "1"})
@@ -131,16 +139,23 @@ left = sql("""SELECT (SELECT COUNT(*) FROM pump.nozzle_readings WHERE business_d
               + (SELECT COUNT(*) FROM pump.expenses WHERE business_date=%(d)s) + (SELECT COUNT(*) FROM pump.lube_moves WHERE business_date=%(d)s)
               + (SELECT COUNT(*) FROM pump.day_credit WHERE business_date=%(d)s) + (SELECT COUNT(*) FROM pump.day_collections WHERE business_date=%(d)s)
               + (SELECT COUNT(*) FROM pump.days WHERE business_date=%(d)s)""", {"d": W})[0][0]
-check(left == 0, "2 Nov is empty (readings, slips, payments, credit, expenses, lube, collections, the day itself)")
+check(left == 0, "2 Nov has no closing left (readings, slips, payments, credit, expenses, lube, collections, the day itself)")
 with app.app_context(), db.tx() as cur:
     after = compute_day(cur, R)
-    check(party_balance(cur, pid) == bal, f"SVT Logistics balance unchanged ({bal})")
-check(after["status"] == "locked" and after["counted_cash"] == before["counted_cash"] and after["day"]["notes"] == "typed on 2 Nov by mistake",
+    nb = party_balance(cur, pid)
+    check(nb == bal - 9000, f"SVT Logistics: the 9000 counted twice (2 Nov closing + 1 Nov slip) is now once ({bal} → {nb})")
+check(after["status"] == "locked" and after["counted_cash"] == before["counted_cash"] and after["day"]["notes"] == "slips entered\ntyped on 2 Nov by mistake",
       "1 Nov is locked with the same cash count and notes")
 check((after["fuel_total"], after["gross_sale"], after["expected_cash"], after["difference"], after["credit_total"])
       == (before["fuel_total"], before["gross_sale"], before["expected_cash"], before["difference"], before["credit_total"]),
       f"1 Nov totals = what 2 Nov showed (sale ₹{after['gross_sale']}, expected cash ₹{after['expected_cash']})")
 check(not any("does not match previous" in w for w in after["warnings"]), "1 Nov openings follow 31 Oct closings")
+check(after["recon_ok"], "1 Nov: credit totals now match the slips (SVT 9000, BT 1800)")
+check(sorted(sql("SELECT sl_no FROM pump.party_txns WHERE business_date=%s AND kind='fuel'", (R,))) == [(1,), (2,)],
+      "moved BT slip numbered SL 2 after 1 Nov's own SL 1")
+check(sql("SELECT tank_id FROM pump.tank_dips WHERE business_date=%s ORDER BY tank_id", (R,)) == sorted([(tanks["MS"],), (tanks["HSD"],)])
+      and sql("SELECT tank_id, volume_l FROM pump.tank_dips WHERE business_date=%s", (W,)) == [(tanks["MS"], 4800)],
+      "tank dips: HSD dip moved; MS was already dipped on 1 Nov, so 2 Nov's MS dip stays on 2 Nov")
 check(sql("SELECT (SELECT COUNT(*) FROM pump.party_txns WHERE business_date=%s), (SELECT COUNT(*) FROM pump.lube_moves WHERE business_date=%s)", (R, R))[0] == rows_w,
       "same slip / payment / lube rows (ids kept)")
 check(sql("SELECT COUNT(*) FROM pump.audit_log WHERE summary LIKE 'Day moved 02/11/2026 → 01/11/2026%%'")[0][0] == 1, "audit log: the move is recorded")

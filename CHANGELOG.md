@@ -7,7 +7,10 @@
   tanker receipts, proofs and scans keep their ids and get the new date; a locked / submitted day stays locked / submitted.
 - Tally Excel: HSD / MS / CNG / LUBE / PAYMENT / RECEIPT rows get the new date (day totals follow); the 8 METER READING rows
   are filled on the new date's rows and the old ones emptied. The Tally XML of the moved day is the same, only the date changes.
-- Refused (nothing moves) when the new date already has data, when another day lies between the two dates, or for a future
+- Slips, payments and tank dips already entered on the new date stay there and the moved day joins them (moved slips are
+  numbered after that day's own; a tank dipped on both days keeps the new date's dip, the old one stays on the old date).
+- Refused (nothing moves) when the new date already has its own closing (meter readings, digital collections, credit totals,
+  cash count) or, in Tally Excel, any rows, when another day lies between the two dates, or for a future
   date. Both parts run in one transaction: if one is refused, neither moves. Owner only; recorded in the audit log and Versions.
 
 ## 3.28.8 — Route remote Tally commands before workbook and bill shortcuts
