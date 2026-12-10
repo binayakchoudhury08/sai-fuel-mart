@@ -521,6 +521,52 @@ def unlock(d):
     return redirect(url_for("day.day_view", d=d.isoformat()))
 
 
+@bp.route("/day/<d>/move", methods=["POST"])
+@login_required("owner")
+def move(d):
+    """Owner: the whole day d → another date, in Daily Closing and/or the Tally workbook, in one transaction
+    (if either part is refused, nothing moves)."""
+    from ..day_move import move_closing
+    from ..tally_book import Adder
+    from ..tally_site import current, save_version
+    src = parse_date(d)
+    dst = parse_date(request.form.get("to"), "Move to")
+    do_closing, do_tally = bool(request.form.get("closing")), bool(request.form.get("tally"))
+    if not (do_closing or do_tally):
+        raise UserError("Tick Daily Closing, Tally Excel, or both.")
+    if src == dst:
+        raise UserError("Pick a different date to move to.")
+    if dst > today():
+        raise UserError("Cannot move a day to a future date.")
+    done = []
+    with db.tx() as cur:
+        claim_form_token(cur)
+        if do_closing:
+            moved = move_closing(cur, src, dst)
+            what = ", ".join(f"{n} {k}" for k, n in moved.items()) or "the day's cash count"
+            audit(cur, "update", "day", dst.isoformat(), f"Day moved {src:%d/%m/%Y} → {dst:%d/%m/%Y}: {what}", business_date=dst)
+            audit(cur, "delete", "day", src.isoformat(), f"Day moved to {dst:%d/%m/%Y} — {src:%d/%m/%Y} is now empty", business_date=src)
+            done.append(f"Daily Closing ({what})")
+        if do_tally:
+            data, _ = current(cur)
+            if not data:
+                raise UserError("No Tally workbook uploaded yet — untick Tally Excel. Nothing moved.")
+            ad = Adder(data)
+            rows = ad.move_day(src, dst)
+            if rows:
+                what = ", ".join(f"{sh} {n}" for sh, n in rows.items())
+                note = f"Moved {src:%d/%m/%Y} → {dst:%d/%m/%Y} ({what} rows)"
+                save_version(cur, ad.save(), note, current_user()["username"])
+                audit(cur, "update", "tally_book", None, "Tally workbook: " + note, business_date=dst)
+                done.append(f"Tally Excel ({what} rows)")
+            else:
+                done.append(f"Tally Excel had no rows on {src:%d/%m/%Y}")
+    flash(f"Moved {src:%d/%m/%Y} → {dst:%d/%m/%Y}: " + "; ".join(done) + f". {src:%d/%m/%Y} is now empty.", "success")
+    if request.form.get("next") == "tally":
+        return redirect(url_for("tally.index", d=dst.isoformat()))
+    return redirect(url_for("day.day_view", d=dst.isoformat()))
+
+
 @bp.route("/day/<d>/print")
 @login_required()
 def print_day(d):

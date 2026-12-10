@@ -282,5 +282,17 @@
 {% endif %}
 {% if t.day and t.day.submitted_by %}<small>Submitted by {{ t.day.submitted_by }} {{ t.day.submitted_at.strftime('%d %b %I:%M %p') if t.day.submitted_at }}</small>{% endif %}
 </div></section>
+{% if user.role == 'owner' %}
+<section class="section noprint" id="move"><details class="add"><summary>📅 Move this whole day to another date</summary><div class="body">
+<form method="post" action="{{ url_for('day.move', d=d.isoformat()) }}" class="btnrow" style="flex-wrap:wrap"
+      data-confirm="Move everything of {{ d|d }} to the chosen date? {{ d|d }} will be left empty.">{{ hidden() }}
+  <label>Move to <input type="date" name="to" value="{{ prev_day.isoformat() }}" max="{{ today.isoformat() }}" required></label>
+  <label><input type="checkbox" name="closing" value="1" checked> Daily Closing</label>
+  <label><input type="checkbox" name="tally" value="1" checked> Tally Excel</label>
+  <button class="btn small danger">Move day</button></form>
+<p class="hint">For a day entered on the wrong date: every reading, credit, collection, expense, lube sale, payment and slip of
+{{ d|d }} moves to the new date (and its Tally Excel rows too), and {{ d|d }} becomes empty. The new date must be empty, and no
+other day can be between the two dates.</p></div></details></section>
+{% endif %}
 </div>
 {% endblock %}

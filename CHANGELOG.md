@@ -1,3 +1,15 @@
+## 3.28.22 — Move a whole day to another date
+
+- A day entered on the wrong date (e.g. 9 Dec's closing saved as 10 Dec) moves to the right date in one step:
+  Daily Closing → bottom of the day → "Move this whole day to another date", or Tally Excel → Date → "Move … to another date".
+  Tick Daily Closing, Tally Excel, or both. The old date is left empty.
+- Daily Closing: readings, digital collections, credit totals, slips and payments, expenses, lube, staff payments, tank dips,
+  tanker receipts, proofs and scans keep their ids and get the new date; a locked / submitted day stays locked / submitted.
+- Tally Excel: HSD / MS / CNG / LUBE / PAYMENT / RECEIPT rows get the new date (day totals follow); the 8 METER READING rows
+  are filled on the new date's rows and the old ones emptied. The Tally XML of the moved day is the same, only the date changes.
+- Refused (nothing moves) when the new date already has data, when another day lies between the two dates, or for a future
+  date. Both parts run in one transaction: if one is refused, neither moves. Owner only; recorded in the audit log and Versions.
+
 ## 3.28.8 — Route remote Tally commands before workbook and bill shortcuts
 
 - Fix `tally check` being rewritten to workbook `daily check`.

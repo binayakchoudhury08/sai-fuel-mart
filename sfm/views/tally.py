@@ -53,7 +53,7 @@ def index():
     from ..tally_site import testing_mode as _tm
     with db.tx() as cur:
         tmode = _tm(cur)
-    return render_template("tally/index.html", d=d, meta=meta, versions=versions, view=view, check=check, tmode=tmode,
+    return render_template("tally/index.html", d=d, prev=d - timedelta(days=1), meta=meta, versions=versions, view=view, check=check, tmode=tmode,
                            names=names, kinds=KINDS, sheets=SHEETS, meter=METER, missing=missing, choices=choices)
 
 

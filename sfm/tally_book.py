@@ -34,6 +34,17 @@ def split_ref(ref):
     return m.group(1), int(m.group(2))
 
 
+_REF = re.compile(r"(?<![A-Za-z0-9_$.])(\$?[A-Z]{1,3})(\d+)(?![\d(A-Za-z_])")
+
+
+def shift_rows(cell, delta):
+    """A cell's XML copied `delta` rows down, like Excel's copy-paste: relative row numbers in its formula
+    (and an array formula's ref) move by delta; $-fixed rows stay."""
+    def fix(m):
+        return re.sub(_REF, lambda r: f"{r.group(1)}{int(r.group(2)) + delta}", m.group(0))
+    return re.sub(r"<f\b[^>]*?(?:/>|>.*?</f>)", fix, cell, flags=re.S)
+
+
 _VIEW = {}
 
 
@@ -571,6 +582,64 @@ class Adder:
             if rate is not None:
                 self.b.put(METER, f"L{rr}", value=_r2(net * Decimal(str(rate))), kind="n")
         self.added.append((METER, r, f"{name} closing {closing}"))
+
+    # ---------- a whole day entered on the wrong date → another date (owner, 11 Dec)
+    def move_day(self, src, dst):
+        """Every row of date src → date dst, in every sheet; src is left empty. dst must be empty and no other date
+        may lie between them (rows stay where they are, so the sheets stay in date order and each meter's opening
+        chain is unchanged). → {sheet: rows moved}."""
+        from .util import UserError
+        sheets = list(SALES.values()) + [LUBE, PAYMENT, RECEIPT, METER]
+        lo, hi = min(src, dst), max(src, dst)
+        moved, between = {}, set()
+        for sh in sheets:
+            ws = self.v[sh]
+            if rows_for(ws, dst):
+                raise UserError(f"Tally Excel already has {sh} rows on {dst:%d/%m/%Y} — nothing moved. "
+                                "Delete them first, or pick an empty date.")
+            for r in range(2, data_end(ws) + 1):
+                d = read_date(ws.cell(r, 2).value)
+                if d and lo < d < hi:
+                    between.add(d)
+            moved[sh] = rows_for(ws, src)
+        if between:
+            raise UserError(f"Tally Excel has rows on {', '.join(f'{d:%d/%m}' for d in sorted(between))}, between "
+                            f"{src:%d/%m/%Y} and {dst:%d/%m/%Y} — a day can only move next to its neighbours. Nothing moved.")
+        for sh in sheets[:-1]:                      # dated rows: only the date cell changes; the day totals follow
+            for r in moved[sh]:
+                self._put_date(sh, r, dst)
+                self.added.append((sh, r, f"moved {src:%d/%m} → {dst:%d/%m}"))
+            if moved[sh]:
+                self.extra_dates.setdefault(sh, set()).add(src)
+        if moved[METER]:                            # meter rows sit at a fixed place per date: refill dst, empty src
+            ws = self.v[METER]
+            q1 = ws["Q1"].value
+            q1 = q1.date() if isinstance(q1, datetime) else q1
+            base = 90 + (dst - q1).days * 8
+            if base < 90 or base + 8 > ws.max_row:
+                raise UserError(f"METER READING has no rows prepared for {dst:%d/%m/%Y}. Nothing moved.")
+            closings, rates = {}, {}
+            for r in moved[METER]:
+                name = ws.cell(r, 4).value
+                closings[name] = (ws.cell(r, 7).value, ws.cell(r, 8).value)
+                if ws.cell(r, 11).value not in (None, ""):
+                    rates[str(ws.cell(r, 5).value or "").upper()] = ws.cell(r, 11).value
+                self._clear_meter_row(r, base + (r - 90) % 8)
+            self.meters(dst, closings, rates)
+        return {sh: len(rows) for sh, rows in moved.items() if rows}
+
+    def _clear_meter_row(self, r, template):
+        """Make meter row r look like a row never filled in: no date / meter / closing, formulas with empty results.
+        A typed testing or rate gets its formula back from the (empty) template row."""
+        b = self.b
+        for c in ("B", "D", "G"):
+            b.put_raw(METER, f"{c}{r}", None)
+            self.cache[(METER, f"{c}{r}")] = None
+        for c in ("A", "C", "E", "F", "H", "I", "J", "K", "L"):
+            if not b.has_formula(METER, f"{c}{r}") and b.has_formula(METER, f"{c}{template}"):
+                b.put_raw(METER, f"{c}{r}", shift_rows(b.cell_xml(METER, f"{c}{template}"), r - template))
+            b.put(METER, f"{c}{r}", value="", kind="e")
+            self.cache[(METER, f"{c}{r}")] = None
 
     # ---------- day totals (the formula shows the total only on the last row of each date)
     def _totals(self):

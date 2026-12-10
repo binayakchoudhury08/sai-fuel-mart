@@ -17,7 +17,16 @@
   <form method="post" action="{{ url_for('tally.convert') }}" class="btnrow">{{ hidden() }}
     <input type="date" name="from" value="{{ d.isoformat() }}"><span>to</span><input type="date" name="to" value="{{ d.isoformat() }}"><button class="btn small go">Convert to Tally XML</button></form>
 </div>
-<p class="hint" style="padding:0 18px 14px">Adds meters (closing), credit (HSD SALES), lube, expenses (PAYMENT) and payments received (RECEIPT). MS / CNG / digital you adjust below. No row is ever deleted; dates are written like your recent rows.</p></section>
+<p class="hint" style="padding:0 18px 14px">Adds meters (closing), credit (HSD SALES), lube, expenses (PAYMENT) and payments received (RECEIPT). MS / CNG / digital you adjust below. No row is ever deleted; dates are written like your recent rows.</p>
+<details class="add" style="margin:0 18px 14px"><summary>📅 Move {{ d.strftime('%d/%m/%Y') }} to another date</summary>
+<form method="post" action="{{ url_for('day.move', d=d.isoformat()) }}" class="body btnrow" style="flex-wrap:wrap"
+      data-confirm="Move every row of {{ d.strftime('%d/%m/%Y') }} to the chosen date? {{ d.strftime('%d/%m/%Y') }} will be left empty.">{{ hidden() }}<input type="hidden" name="next" value="tally">
+  <label>Move to <input type="date" name="to" value="{{ prev.isoformat() }}" required></label>
+  <label><input type="checkbox" name="tally" value="1" checked> Tally Excel</label>
+  <label><input type="checkbox" name="closing" value="1" checked> Daily Closing</label>
+  <button class="btn small danger">Move day</button></form>
+<p class="hint">Every sheet's rows (meters, HSD / MS / CNG, lube, payment, receipt) of {{ d.strftime('%d/%m/%Y') }} get the new date and
+{{ d.strftime('%d/%m/%Y') }} becomes empty — the same in Daily Closing when ticked. The new date must be empty. Versions can bring the workbook back.</p></details></section>
 
 {% if missing %}<section class="section"><header><h2>Tally names needed</h2><small>once — remembered after</small></header>
 <div class="body flush tablewrap"><table class="mini"><thead><tr><th>Kind</th><th>In the website</th><th>Tally name</th><th></th></tr></thead><tbody>
