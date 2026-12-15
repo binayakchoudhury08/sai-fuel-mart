@@ -225,3 +225,75 @@ def answer(cur, payload):
     return {"status": p["status"], "valid_until": p["valid_until"].isoformat() if p["valid_until"] else None,
             "features": p["features"] or {}, "profile": {k: v for k, v in profile.items() if v},
             "message": p["message"] or ""}
+
+
+# ------------------------------------------------------------------ every setting a pump's Vercel can have
+# (name, needed, help, where to get it). needed: "yes" = the site does not start without it,
+# "feature" = needed for that group's feature, "optional" = extra.
+# value: "gen:<kind>" → generated for this pump, "pump:<field>" → from its Fleet record, "master" → this console's
+# address, None → the pump owner fills it in.
+ENV_GROUPS = [
+    {"key": "core", "title": "Must have — database, login, licence", "feature": None, "items": [
+        ("DATABASE_URL", "yes", None, "The pump's own database.",
+         "Supabase → Connect → Transaction pooler → URI (port 6543). Put the database password in place of [YOUR-PASSWORD]."),
+        ("SECRET_KEY", "yes", "gen:secret", "Keeps logins safe. Never share.", "Generated for this pump."),
+        ("SETUP_CODE", "yes", "gen:setup", "Asked once, to create the owner's first login.", "Generated for this pump."),
+        ("LICENCE_KEY", "yes", "pump:licence_key", "This pump's licence.", "From FleetPump."),
+        ("LICENCE_SERVER", "yes", "master", "Where the pump checks its licence (FleetPump).", "This console's address."),
+        ("CRON_SECRET", "yes", "gen:cron", "Morning summary, reminders and background work (Vercel Cron sends it).",
+         "Generated for this pump."),
+    ]},
+    {"key": "photos", "title": "Photos & files — bill photos, proofs, Tally workbook copies", "feature": None, "items": [
+        ("SUPABASE_URL", "feature", None, "The pump's Supabase project address.",
+         "Supabase → Project Settings → API → Project URL (https://xxxx.supabase.co)."),
+        ("SUPABASE_SERVICE_KEY", "feature", None, "Lets the site store photos. Never share.",
+         "Supabase → Project Settings → API keys → service_role (secret)."),
+        ("SUPABASE_BUCKET", "optional", None, "Storage bucket name (default proof-files).",
+         "Supabase → Storage → New bucket → proof-files, Private. Leave this out if you used that name."),
+    ]},
+    {"key": "ai", "title": "AI reading — credit slip pages, Daily Closing photo, Bill Messages", "feature": ("ai_scan", "bill_messages"),
+     "items": [
+        ("ANTHROPIC_API_KEY", "feature", None, "Claude — the main reader.", "console.anthropic.com → API keys → Create key."),
+        ("GEMINI_API_KEY", "feature", None, "Gemini — the second reader and voice notes.", "aistudio.google.com → Get API key."),
+        ("GEMINI_API_KEY_MESSAGE", "optional", None, "A second Gemini key only for Bill Messages (more daily limit).", "aistudio.google.com."),
+        ("CLAUDE_MODEL", "optional", None, "Use a different Claude model first (normally leave out).", "e.g. claude-sonnet-5-5"),
+    ]},
+    {"key": "whatsapp", "title": "WhatsApp assistant (Meta WhatsApp Cloud API)", "feature": ("whatsapp",), "items": [
+        ("WA_TOKEN", "feature", None, "Permanent access token.",
+         "Meta Business → System users → Generate token (whatsapp_business_messaging, whatsapp_business_management)."),
+        ("WA_PHONE_ID", "feature", None, "The WhatsApp number's Phone number ID.", "Meta developers → WhatsApp → API Setup."),
+        ("WA_APP_SECRET", "feature", None, "Checks that messages really come from Meta.", "Meta developers → App settings → Basic → App secret."),
+        ("WA_VERIFY_TOKEN", "feature", "gen:verify", "Webhook check word.",
+         "Generated. In Meta → WhatsApp → Configuration: Callback URL = <pump site>/api/wa/webhook, Verify token = this."),
+        ("WA_OWNERS", "feature", "pump:wa_owners", "Who may use the assistant: number with 91, colon, website login.",
+         "e.g. 919876543210:owner,919812345678:manager"),
+        ("WA_WABA_ID", "optional", None, "WhatsApp Business Account ID (for message templates).", "Meta → WhatsApp → API Setup."),
+    ]},
+    {"key": "tank", "title": "Tank gauge sync (ATG bookmarklet)", "feature": None, "items": [
+        ("TANK_SYNC_SECRET", "optional", "gen:tank", "Lets the tank gauge page send readings.", "Generated for this pump."),
+    ]},
+    {"key": "tally", "title": "Tally robot (Tally Cloud via GitHub Actions)", "feature": ("tally",), "items": [
+        ("GITHUB_TOKEN", "feature", None, "Starts the Tally robot in the pump's repository.",
+         "GitHub → Settings → Developer settings → Tokens (classic), scopes repo + workflow."),
+        ("GITHUB_REPO", "feature", "pump:github_repo", "The pump's own repository.", "owner/repo"),
+    ]},
+]
+# GitHub Actions secrets the Tally robot needs in the PUMP's repository (not Vercel)
+ROBOT_SECRETS = [
+    ("SFM_SITE", "site", "The pump's website address."),
+    ("SFM_SECRET", "gen:cron", "Same value as CRON_SECRET."),
+    ("TALLY_EMAIL", None, "Tally Cloud login email."),
+    ("TALLY_PASSWORD", None, "Tally Cloud login password."),
+]
+
+
+def env_status():
+    """For a pump's own Settings → Licence page: which settings are present (never their values)."""
+    out = []
+    for g in ENV_GROUPS:
+        rows = [(n, need, help_, bool((os.environ.get(n) or "").strip())) for n, need, _, help_, _ in g["items"]]
+        if g["key"] == "photos" and os.environ.get("SUPABASE_BUCKET") is None:
+            rows = [r if r[0] != "SUPABASE_BUCKET" else (r[0], r[1], r[2], None) for r in rows]
+        on = all(f is None or feature_on(f) for f in ([None] if not g["feature"] else g["feature"][:1]))
+        out.append({"title": g["title"], "rows": rows, "feature_on": on})
+    return out

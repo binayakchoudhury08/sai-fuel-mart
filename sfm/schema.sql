@@ -772,3 +772,5 @@ CREATE TABLE IF NOT EXISTS pump.fleet_pumps (
 );
 
 ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS existing BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS kit JSONB NOT NULL DEFAULT '{}'::jsonb;      -- generated secrets
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS wa_owners TEXT NOT NULL DEFAULT '';

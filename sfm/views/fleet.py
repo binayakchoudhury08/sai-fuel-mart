@@ -16,7 +16,7 @@ bp = Blueprint("fleet", __name__)
 api = Blueprint("api_fleet", __name__)
 
 FIELDS = ("name", "tagline", "place", "address", "phone", "gstin", "owner_name", "owner_phone", "github_repo",
-          "message", "notes")
+          "message", "notes", "wa_owners")
 
 
 def _master_only():
@@ -41,6 +41,11 @@ def _sync_token(cur):
 def _form_pump(form):
     out = {k: re.sub(r"\s+", " ", (form.get(k) or "").strip())[:200] for k in FIELDS}
     out["notes"] = (form.get("notes") or "").strip()[:2000]
+    out["wa_owners"] = re.sub(r"\s+", "", form.get("wa_owners") or "")[:300]
+    site = (form.get("site") or "").strip().rstrip("/")
+    if site and not site.startswith("http"):
+        site = "https://" + site
+    out["site"] = site[:200]
     out["github_repo"] = re.sub(r"^https?://github\.com/|\.git$|/$", "", out["github_repo"])
     if out["github_repo"] and not re.fullmatch(r"[\w.-]+/[\w.-]+", out["github_repo"]):
         raise UserError("GitHub repository must look like owner/repo, e.g. ramfuels/pump-software.")
@@ -100,12 +105,12 @@ def new():
         claim_form_token(cur)
         key = new_key()
         cur.execute("""INSERT INTO fleet_pumps (licence_key, name, tagline, place, address, phone, gstin, owner_name,
-                       owner_phone, github_repo, auto_update, status, valid_until, features, message, notes, secret_key, setup_code, existing)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                       owner_phone, github_repo, auto_update, status, valid_until, features, message, notes, secret_key, setup_code, existing, wa_owners, last_url)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                     (key, p["name"], p["tagline"], p["place"], p["address"], p["phone"], p["gstin"], p["owner_name"],
                      p["owner_phone"], p["github_repo"], p["auto_update"], p["status"], p["valid_until"],
                      json.dumps(p["features"]), p["message"], p["notes"], secrets.token_hex(32),
-                     f"{secrets.randbelow(900000) + 100000}", p["existing"]))
+                     f"{secrets.randbelow(900000) + 100000}", p["existing"], p["wa_owners"], p["site"]))
         pid = cur.fetchone()["id"]
         audit(cur, "create", "fleet_pump", pid, f"Fleet: new pump “{p['name']}” (licence {key})")
     flash(f"“{p['name']}” generated. Follow the setup kit below to put it online.", "success")
@@ -131,10 +136,11 @@ def pump(pid):
             f = _form_pump(request.form)
             cur.execute("""UPDATE fleet_pumps SET name=%s, tagline=%s, place=%s, address=%s, phone=%s, gstin=%s,
                            owner_name=%s, owner_phone=%s, github_repo=%s, auto_update=%s, status=%s, valid_until=%s,
-                           features=%s, message=%s, notes=%s, existing=%s WHERE id=%s""",
+                           features=%s, message=%s, notes=%s, existing=%s, wa_owners=%s,
+                           last_url=COALESCE(NULLIF(%s,''), last_url) WHERE id=%s""",
                         (f["name"], f["tagline"], f["place"], f["address"], f["phone"], f["gstin"], f["owner_name"],
                          f["owner_phone"], f["github_repo"], f["auto_update"], f["status"], f["valid_until"],
-                         json.dumps(f["features"]), f["message"], f["notes"], f["existing"], pid))
+                         json.dumps(f["features"]), f["message"], f["notes"], f["existing"], f["wa_owners"], f["site"], pid))
             audit(cur, "update", "fleet_pump", pid,
                   f"Fleet: “{f['name']}” saved — {f['status']}, valid until {f['valid_until'] or '—'}, "
                   f"updates {'auto' if f['auto_update'] else 'held'}, off: "
@@ -143,8 +149,9 @@ def pump(pid):
                   "when its owner opens Settings → Licence → Check now).", "success")
             return redirect(url_for("fleet.pump", pid=pid))
         token = _sync_token(cur)
+        kit = _ensure_kit(cur, p)
     return render_template("fleet/edit.html", p=p, FEATURES=FEATURES, OFF=CLIENT_OFF_BY_DEFAULT,
-                           kit=_kit(p, request.host_url.rstrip("/")), token=token, repo=_repo())
+                           kit=_kit(p, request.host_url.rstrip("/"), kit), token=token, repo=_repo(), today=date.today())
 
 
 @bp.route("/fleet/<int:pid>/kit.txt")
@@ -153,13 +160,47 @@ def kit_txt(pid):
     _master_only()
     with db.tx() as cur:
         p = _pump(cur, pid)
-    k = _kit(p, request.host_url.rstrip("/"))
-    text = "\n".join([f"SETUP KIT — {p['name']}", "=" * 40, ""] +
-                     [f"{i}. {s['title']}\n   " + "\n   ".join(s["lines"]) + "\n" for i, s in enumerate(k["steps"], 1)] +
-                     ["Environment variables for Vercel:", ""] + [f"{n} = {v}" for n, v, _ in k["env"]])
+        k = _kit(p, request.host_url.rstrip("/"), _ensure_kit(cur, p))
+    out = [f"SETUP KIT — {p['name']}", "=" * 60, ""]
+    for i, s_ in enumerate(k["steps"], 1):
+        out += [f"STEP {i}. {s_['title']}"] + [f"   • {l}" for l in s_["lines"]] + [""]
+    out += ["VERCEL ENVIRONMENT VARIABLES", "=" * 60]
+    for g in k["groups"]:
+        out += ["", f"## {g['title']}" + ("" if g["needed"] else "  (only if you switch it on)")]
+        for it in g["items"]:
+            out += [f"{it['name']} = {it['value'] or '<fill in>'}" + ("   (optional)" if it["need"] == "optional" else ""),
+                    f"      {it['help']} — {it['where']}"]
+    if k["robot"]:
+        out += ["", "GITHUB ACTIONS SECRETS (pump repository → Settings → Secrets and variables → Actions)", "=" * 60]
+        out += [f"{r['name']} = {r['value'] or '<fill in>'}   — {r['help']}" for r in k["robot"]]
+    out += ["", ".env BLOCK (paste into Vercel → Environment Variables)", "=" * 60, k["env_text"]]
     name = re.sub(r"[^A-Za-z0-9 _.-]", "", p["name"]).strip() or "pump"
-    return Response(text, mimetype="text/plain",
+    return Response("\n".join(out) + "\n", mimetype="text/plain",
                     headers={"Content-Disposition": f'attachment; filename="Setup kit {name}.txt"'})
+
+
+@bp.route("/fleet/<int:pid>/vercel.env")
+@login_required("owner")
+def kit_env(pid):
+    _master_only()
+    with db.tx() as cur:
+        p = _pump(cur, pid)
+        k = _kit(p, request.host_url.rstrip("/"), _ensure_kit(cur, p))
+    name = re.sub(r"[^A-Za-z0-9_.-]", "", p["name"].replace(" ", "-")) or "pump"
+    return Response(k["env_text"] + "\n", mimetype="text/plain",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.env"'})
+
+
+@bp.route("/fleet/schema.sql")
+@login_required("owner")
+def schema_sql():
+    """The database tables a pump needs — for Supabase → SQL Editor (they are also created automatically)."""
+    _master_only()
+    path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "schema.sql")
+    with open(path, encoding="utf-8") as f:
+        sql = f.read()
+    return Response(sql, mimetype="text/plain",
+                    headers={"Content-Disposition": 'attachment; filename="pump-database.sql"'})
 
 
 @bp.route("/fleet/<int:pid>/renew", methods=["POST"])
@@ -214,51 +255,142 @@ def push_now():
     return redirect(url_for("fleet.index"))
 
 
-def _kit(p, master):
-    if p.get("existing"):                                # already running (e.g. Sai Fuel Mart): only join the fleet
-        env = [("LICENCE_KEY", p["licence_key"], "this pump's licence"),
-               ("LICENCE_SERVER", master, "the FleetPump console — the pump checks its licence here")]
-        steps = [
-            {"title": "Repository", "lines": [
-                f"Write its GitHub repository here (e.g. binayakchoudhury08/sai-fuel-mart) and keep “Get every update” ticked.",
-                "If the repository belongs to someone else, they add you as collaborator (Write)."]},
-            {"title": "Its Vercel", "lines": [
-                "Vercel → the pump's project → Settings → Environment Variables → add the two below → Redeploy.",
-                "Nothing else changes: same database, same logins, same data."]},
-            {"title": "Check", "lines": [
-                "Open the pump's site → Settings → Licence → Check now. It shows Active.",
-                "This page shows “last seen” and its version."]},
-        ]
-        return {"env": env, "steps": steps}
-    env = [
-        ("DATABASE_URL", "(from the pump's Supabase — step 3)", "the pump's own database"),
-        ("SECRET_KEY", p["secret_key"], "keeps logins safe — do not share"),
-        ("SETUP_CODE", p["setup_code"], "needed once, to create the owner's login"),
-        ("LICENCE_KEY", p["licence_key"], "this pump's licence"),
-        ("LICENCE_SERVER", master, "your site — the pump checks its licence here"),
-    ]
+def _gen(kind):
+    return {"secret": secrets.token_hex(32), "setup": f"{secrets.randbelow(900000) + 100000}",
+            "cron": secrets.token_urlsafe(24), "verify": secrets.token_urlsafe(12), "tank": secrets.token_urlsafe(16)}[kind]
+
+
+def _ensure_kit(cur, p):
+    """Every generated secret of a pump, made once and kept (so the kit never changes under the owner)."""
+    kit = dict(p["kit"] or {})
+    kit.setdefault("secret", p["secret_key"] or _gen("secret"))
+    kit.setdefault("setup", p["setup_code"] or _gen("setup"))
+    for k in ("cron", "verify", "tank"):
+        kit.setdefault(k, _gen(k))
+    if kit != (p["kit"] or {}):
+        cur.execute("UPDATE fleet_pumps SET kit=%s WHERE id=%s", (json.dumps(kit), p["id"]))
+    return kit
+
+
+def _kit(p, master, kit=None):
+    """The full setup kit: every Vercel setting grouped and explained, Supabase steps, GitHub steps."""
+    from ..fleet import ENV_GROUPS, ROBOT_SECRETS, FEATURES as F
+    kit = kit or {}
+    feats = p["features"] or {}
+    on = lambda f: feats.get(f, True)
+    site = p["last_url"] or "https://<the pump's Vercel address>"
+
+    def value(src):
+        if not src:
+            return None
+        if src == "master":
+            return master
+        if src == "site":
+            return site
+        if src.startswith("gen:"):
+            return kit.get(src[4:])
+        if src.startswith("pump:"):
+            return p.get(src[5:]) or None
+        return None
+    groups = []
+    for g in ENV_GROUPS:
+        if p.get("existing") and g["key"] != "core":
+            needed = False
+        else:
+            needed = not g["feature"] or any(on(f) for f in g["feature"])
+        items = []
+        for name, need, src, help_, where in g["items"]:
+            if p.get("existing") and name not in ("LICENCE_KEY", "LICENCE_SERVER"):
+                continue
+            items.append({"name": name, "need": need, "value": value(src), "help": help_, "where": where})
+        if items:
+            groups.append({"key": g["key"], "title": g["title"], "needed": needed, "items": items,
+                           "feature": ", ".join(F[f][0].split(" (")[0] for f in (g["feature"] or ()) if f in F)})
+    robot = [{"name": n, "value": value(src), "help": h} for n, src, h in ROBOT_SECRETS]
     me = _repo().split("/")[0]
-    steps = [
-        {"title": "GitHub (the pump owner)", "lines": [
-            "Create a free GitHub account (github.com) if they have none.",
-            "Create a new PRIVATE repository, empty (no README), e.g. pump-software.",
-            f"Settings → Collaborators → Add people → {me} (Write access). You accept the invitation from your email.",
-            f"Write the repository here (owner/repo) and Save — e.g. {(p['owner_name'] or 'owner').split()[0].lower() if p['owner_name'] else 'owner'}/pump-software."]},
-        {"title": "Send the code", "lines": [
-            "Fleet → “Send update to all pumps now” (or just wait for your next code change — it goes to every pump).",
-            "The pump's repository now has the full software."]},
-        {"title": "Supabase (the pump owner)", "lines": [
-            "supabase.com → New project (region: Mumbai). Keep the database password.",
-            "Connect → Session pooler → copy the URI, put the password in it → this is DATABASE_URL."]},
-        {"title": "Vercel (the pump owner)", "lines": [
-            "vercel.com → sign up with the same GitHub account → Add New → Project → Import the repository.",
-            "Environment Variables: add the five below, then Deploy.",
-            "Optional later: ANTHROPIC_API_KEY / GEMINI_API_KEY (page reading), WhatsApp keys, Supabase storage keys."]},
-        {"title": "First login", "lines": [
-            "Open the Vercel address → it asks for the setup code → create the owner's login.",
-            f"The site shows “{p['name']}” by itself (it reads its name from your licence server)."]},
-    ]
-    return {"env": env, "steps": steps}
+    if p.get("existing"):
+        steps = [
+            {"key": "repo", "title": "Repository", "lines": [
+                "Write its GitHub repository on this page (e.g. binayakchoudhury08/sai-fuel-mart) and keep “Get every update” ticked.",
+                f"If the repository belongs to someone else, they add {me} as collaborator (Write)."]},
+            {"key": "vercel", "title": "Add 2 settings to its Vercel", "lines": [
+                "Vercel → the pump's project → Settings → Environment Variables → add LICENCE_KEY and LICENCE_SERVER (below).",
+                "Deployments → ⋯ → Redeploy. Same database, same logins, same data."]},
+            {"key": "check", "title": "Check", "lines": [
+                "Pump's site → Settings → Licence → Check now → Active.", "This page shows it as online."]},
+        ]
+    else:
+        steps = [
+            {"key": "github", "title": "GitHub — the pump's repository", "lines": [
+                f"Create an EMPTY repository (no README) — easiest under {me}, e.g. {me}/{re.sub(r'[^a-z0-9]+', '-', (p['name'] or 'pump').lower()).strip('-')}.",
+                f"If it is in the pump owner's account instead: Settings → Collaborators → add {me} (Write) and accept the invitation.",
+                "Write it on this page under “Pump's GitHub repository” → Save."]},
+            {"key": "code", "title": "Send the code", "lines": [
+                "Fleet → “Send update to all pumps now”. In 1–2 minutes the repository has the complete system.",
+                "Check: GitHub → fleetPumpMain → Actions → fleet-sync shows a green tick."]},
+            {"key": "supabase", "title": "Supabase — the pump's database", "lines": [
+                "supabase.com → New project → name it after the pump, region South Asia (Mumbai).",
+                "Database password: letters and numbers only (no @ # / ? : %). Keep it.",
+                "Connect → Transaction pooler → copy the URI (port 6543) → put the password in → that is DATABASE_URL.",
+                "Tables: nothing to do — they are created by themselves the first time the site opens. "
+                "(If you want to create them first: SQL Editor → New query → paste “Database SQL” below → Run.)",
+                "Photos: Storage → New bucket → name proof-files → Private → Save.",
+                "Project Settings → API: copy the Project URL (SUPABASE_URL) and the service_role key (SUPABASE_SERVICE_KEY)."]},
+            {"key": "vercel", "title": "Vercel — put it online", "lines": [
+                "vercel.com → Add New → Project → Import the pump's repository.",
+                "Application Preset: Other · Root Directory: ./ (do not import “agent” or “app” separately).",
+                "Environment Variables → paste the .env block below (Vercel accepts a whole .env at once), "
+                "then fill the empty ones (DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_KEY, API keys) → Deploy.",
+                "After the first deploy: copy the site address and write it on this page if it is not shown yet."]},
+            {"key": "login", "title": "First login", "lines": [
+                "Open the site → it asks for the SETUP_CODE → create the owner's login.",
+                f"It shows “{p['name']}” by itself. Settings → Licence shows every setting as ✓ or missing.",
+                "Settings → Station info: nozzles, tanks, fuel rates, parties — then the first Daily Closing."]},
+        ]
+        if on("whatsapp"):
+            steps += [
+                {"key": "wa1", "title": "WhatsApp 1 — Meta business and app (the pump's own)", "lines": [
+                    f"business.facebook.com → Create account → business name “{p['name']}” (the pump owner's Facebook login).",
+                    "developers.facebook.com → My Apps → Create app → use case “Connect with customers through WhatsApp” → "
+                    "app name e.g. “" + (p['name'] or 'Pump') + " Assistant” → choose that business → Create.",
+                    "Left menu → WhatsApp → API Setup. Meta gives a free test number, or “Add phone number” for the pump's own "
+                    "number (a number NOT already used in the WhatsApp app; verify it by SMS)."]},
+                {"key": "wa2", "title": "WhatsApp 2 — copy the IDs", "lines": [
+                    "API Setup → “Phone number ID” → WA_PHONE_ID.",
+                    "API Setup → “WhatsApp Business Account ID” → WA_WABA_ID (optional).",
+                    "With the test number: under “To”, add and verify each owner's / manager's phone (max 5).",
+                    "App settings → Basic → App secret → Show → WA_APP_SECRET."]},
+                {"key": "wa3", "title": "WhatsApp 3 — permanent token", "lines": [
+                    "business.facebook.com → Settings → Users → System users → Add → name “assistant”, role Admin.",
+                    "Assign assets → Apps → the app → Full control; WhatsApp accounts → the account → Full control.",
+                    "Generate new token → choose the app → Expires: Never → tick whatsapp_business_messaging and "
+                    "whatsapp_business_management → Generate → copy → WA_TOKEN (shown only once)."]},
+                {"key": "wa4", "title": "WhatsApp 4 — settings in the pump's Vercel", "lines": [
+                    "Add WA_TOKEN, WA_PHONE_ID, WA_APP_SECRET, WA_VERIFY_TOKEN (generated below) and WA_OWNERS "
+                    "(e.g. 919876543210:owner — number with 91, colon, the website login) → Deployments → Redeploy.",
+                    "Every number in WA_OWNERS must also be a login on the pump's website (Settings → Users)."]},
+                {"key": "wa5", "title": "WhatsApp 5 — connect the webhook to the pump's site", "lines": [
+                    "developers.facebook.com → the app → WhatsApp → Configuration → Webhook → Edit.",
+                    f"Callback URL: {site}/api/wa/webhook",
+                    f"Verify token: {kit.get('verify') or 'WA_VERIFY_TOKEN'} → Verify and save.",
+                    "Webhook fields → Manage → subscribe to “messages”."]},
+                {"key": "wa6", "title": "WhatsApp 6 — test and go live", "lines": [
+                    f"Open {site}/api/wa/webhook in a browser → it lists every WhatsApp setting as ✓ or ✗.",
+                    "From an owner's phone send “hi” to the assistant number → the menu comes back.",
+                    f"Go live: App settings → Basic → Privacy policy URL {site}/privacy, User data deletion URL "
+                    f"{site}/data-deletion, category Business → Save → switch App mode to Live.",
+                    "Replies within 24 hours of the owner's last message are free; reminders it starts by itself wait "
+                    "until the owner writes next."]},
+            ]
+        if on("tally"):
+            steps.append({"key": "tally", "title": "Tally robot (optional)", "lines": [
+                "Tally Excel page → upload the pump's own Tally workbook.",
+                "Pump repository → Settings → Secrets and variables → Actions → add the 4 robot secrets below.",
+                "Vercel: GITHUB_TOKEN and GITHUB_REPO (below) → Redeploy."]})
+    env_text = "\n".join(f"{it['name']}={it['value'] or ''}" for g in groups if g["needed"] for it in g["items"]
+                         if it["need"] != "optional" or it["value"])
+    return {"steps": steps, "groups": groups, "robot": robot if (not p.get("existing") and on("tally")) else [],
+            "env_text": env_text}
 
 
 # ------------------------------------------------------------------ public API
@@ -295,7 +427,7 @@ def licence():
         s = _get(cur, "licence_state", {}) or {}
     return render_template("fleet/licence.html", s=s, master=is_master(), version=version(),
                            server=fleet.server(), reason=fleet.lock_reason() if not is_master() else None,
-                           FEATURES=FEATURES)
+                           FEATURES=FEATURES, setup=fleet.env_status())
 
 
 @bp.route("/licence/check", methods=["POST"])

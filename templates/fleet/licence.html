@@ -1,18 +1,29 @@
-{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Licence{% endblock %}
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Licence & setup{% endblock %}
 {% block content %}
-<div class="pagehead"><div class="grow"><h1>Licence</h1><p>Software version {{ version }}</p></div></div>
-<section class="section"><div class="body">
-{% if master %}<p>This is the <b>main site</b> — it gives out licences to other pumps (Settings → Fleet).</p>
+<style>.lc-row{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line-2)}.lc-row:last-child{border-bottom:0}
+.lc-row code{font-weight:600}.lc-row small{display:block;color:var(--muted)}.lc-ic{width:22px;flex:none;text-align:center}</style>
+<div class="pagehead"><div class="grow"><h1>Licence & setup</h1><p>Software version {{ version }}</p></div>
+{% if not master %}<form method="post" action="{{ url_for('fleet.licence_check') }}" class="btnrow">{{ hidden() }}<button class="btn small">↻ Check licence now</button></form>{% endif %}</div>
+
+{% if master %}
+<section class="section"><div class="body"><p style="margin:0">This is the <b>main site</b> — it gives licences to the other pumps (Settings → Fleet).</p></div></section>
 {% else %}
 <div class="stats">
-<div><b>{{ (s.status or 'not checked')|capitalize }}</b><span>Status</span></div>
+<div><b>{{ (s.status or 'not checked')|capitalize }}</b><span>Licence</span></div>
 <div><b>{{ s.valid_until or '—' }}</b><span>Valid until</span></div>
 <div><b>{% if s.ok_at %}{{ ((now.timestamp() - s.ok_at) / 3600)|round(1) }} h ago{% else %}never{% endif %}</b><span>Last confirmed</span></div>
 </div>
 {% if reason %}<div class="flash error">{{ reason }}</div>{% endif %}
-{% if s.error %}<p class="hint">Last try: {{ s.error }}</p>{% endif %}
-<p class="hint">Licence server: {{ server or 'LICENCE_SERVER is not set' }}</p>
-<form method="post" action="{{ url_for('fleet.licence_check') }}">{{ hidden() }}<button class="btn small">Check now</button></form>
-{% if s.features %}<h3>Features</h3><ul>{% for k, v in FEATURES.items() %}<li>{{ v[0] }} — {{ 'on' if s.features.get(k, true) else 'off' }}</li>{% endfor %}</ul>{% endif %}
-{% endif %}</div></section>
+{% if s.error %}<p class="hint">Last try: {{ s.error }} · server {{ server or 'LICENCE_SERVER not set' }}</p>{% endif %}
+{% endif %}
+
+<section class="section"><header><h2>Setup check</h2><small>which settings this site has in Vercel — values are never shown</small></header><div class="body">
+{% for g in setup %}<h3 style="margin:14px 0 4px;font-size:15px">{{ g.title }}{% if not g.feature_on %} <span class="badge">switched off</span>{% endif %}</h3>
+{% for name, need, help_, ok in g.rows %}<div class="lc-row"><span class="lc-ic" aria-hidden="true">{% if ok %}✅{% elif ok is none or need == 'optional' or not g.feature_on %}➖{% elif need == 'yes' %}❌{% else %}⚠️{% endif %}</span>
+<span><code>{{ name }}</code> {% if not ok and need == 'yes' %}<b class="neg">missing</b>{% elif not ok and need == 'feature' and g.feature_on %}<b>not set — this feature won't work</b>{% endif %}<small>{{ help_ }}</small></span></div>{% endfor %}
+{% endfor %}
+<p class="hint">Add missing ones in Vercel → Settings → Environment Variables, then Deployments → Redeploy.</p></div></section>
+
+{% if not master and s.features %}<section class="section"><header><h2>Features</h2></header><div class="body">
+{% for k, v in FEATURES.items() %}<div class="lc-row"><span class="lc-ic">{{ '✅' if s.features.get(k, true) else '➖' }}</span><span>{{ v[0] }}</span></div>{% endfor %}</div></section>{% endif %}
 {% endblock %}

@@ -1,50 +1,136 @@
-{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}{{ p.name if p else 'New pump' }} — Fleet{% endblock %}
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}{{ p.name if p else 'Generate a pump' }} — FleetPump{% endblock %}
 {% block content %}
+<style>
+.fp-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.fp-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:13px;background:var(--sunk);color:var(--ink-2);border:1px solid var(--line)}
+.fp-chip.ok{background:#E7F6EE;color:#14804A;border-color:#BFE6CF}.fp-chip.bad{background:#FDECEC;color:#B42318;border-color:#F5C2C0}.fp-chip.warn{background:#FFF4E5;color:#B45309;border-color:#F8D9A8}
+body.dark .fp-chip.ok{background:#0F2E1E;color:#7EE2A8;border-color:#1E5A3A}body.dark .fp-chip.bad{background:#3A1214;color:#FDA29B;border-color:#6B1F23}body.dark .fp-chip.warn{background:#3A2608;color:#F8C373;border-color:#6B4512}
+.fp-nav{display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:0;z-index:5;background:var(--surface,#fff);padding:8px 0;margin-bottom:10px;border-bottom:1px solid var(--line)}
+body.dark .fp-nav{background:#0B1328}
+.fp-nav a{padding:6px 12px;border-radius:8px;text-decoration:none;color:var(--ink-2);font-size:14px}.fp-nav a:hover{background:var(--sunk)}
+.fp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.fp-card{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--surface,#fff)}body.dark .fp-card{background:#111B33}
+.fp-card small{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}.fp-card b{font-size:18px}
+.fp-prog{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+.fp-prog div{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:10px;background:var(--sunk)}
+.fp-sw{display:flex;align-items:flex-start;gap:12px;padding:10px 0;border-bottom:1px solid var(--line-2)}.fp-sw:last-child{border-bottom:0}
+.fp-sw input{appearance:none;-webkit-appearance:none;width:40px;height:22px;border-radius:999px;background:var(--line);position:relative;flex:none;cursor:pointer;transition:.15s;margin-top:2px}
+.fp-sw input::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.fp-sw input:checked{background:#14804A}.fp-sw input:checked::after{left:21px}
+.fp-sw input:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.fp-sw span small{display:block;color:var(--muted)}
+.fp-step{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.fp-step header{display:flex;align-items:center;gap:10px}.fp-step header b{flex:1}
+.fp-step .num{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--info-bg);color:var(--info);font-weight:700;flex:none}
+.fp-step.done{opacity:.6}.fp-step.done .num{background:#E7F6EE;color:#14804A}
+.fp-step ul{margin:8px 0 0 38px;padding-left:16px;line-height:1.7}
+.fp-env td{vertical-align:top}.fp-env code{word-break:break-all}.fp-env .need{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--sunk);color:var(--muted);white-space:nowrap}
+.fp-env .need.yes{background:#FDECEC;color:#B42318}.fp-copy{padding:2px 8px;font-size:12px}
+.fp-envblock{width:100%;min-height:180px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.fp-group{margin-top:14px}.fp-group h3{margin:0 0 6px;font-size:15px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+</style>
+
+{% set left = (p.valid_until - today).days if p and p.valid_until else none %}
 <div class="pagehead"><div class="grow"><h1>{{ p.name if p else 'Generate a new pump' }}</h1>
-<p>{% if p %}Licence <code>{{ p.licence_key }}</code>{% if p.last_seen %} · last seen {{ p.last_seen.strftime('%d %b %Y %H:%M') }} · {{ p.last_version }}{% else %} · not online yet{% endif %}{% else %}Write the pump's details and press Generate — the software will show this name, not yours.{% endif %}</p></div>
-<div class="btnrow"><a class="btn small secondary" href="{{ url_for('fleet.index') }}">← All pumps</a>{% if p %}<a class="btn small secondary" href="{{ url_for('fleet.kit_txt', pid=p.id) }}">⬇ Setup kit (.txt)</a>{% endif %}</div></div>
+{% if p %}<div class="fp-chips">
+  <span class="fp-chip {{ 'ok' if p.status == 'active' else 'bad' }}">{{ '● Active' if p.status == 'active' else '⏸ Suspended' }}</span>
+  {% if left is not none %}<span class="fp-chip {{ 'bad' if left < 0 else ('warn' if left <= 30 else '') }}">{{ 'Ended' if left < 0 else 'Valid' }} {{ p.valid_until.strftime('%d %b %Y') }}{% if 0 <= left <= 30 %} · {{ left }} days left{% endif %}</span>{% endif %}
+  <span class="fp-chip {{ 'ok' if p.last_seen else 'warn' }}">{{ 'Online · ' ~ p.last_seen.strftime('%d %b %H:%M') if p.last_seen else 'Not online yet' }}</span>
+  <span class="fp-chip">{{ 'Gets every update' if p.auto_update else 'Updates held' }}</span>
+  {% if p.existing %}<span class="fp-chip">Already-running pump</span>{% endif %}
+  <span class="fp-chip"><code>{{ p.licence_key }}</code></span>
+</div>{% else %}<p>Write the pump's details and press Generate. The software shows this pump's name, never yours.</p>{% endif %}</div>
+<div class="btnrow"><a class="btn small secondary" href="{{ url_for('fleet.index') }}">← All pumps</a>
+{% if p %}<a class="btn small secondary" href="{{ url_for('fleet.kit_txt', pid=p.id) }}">⬇ Setup kit</a>{% if not p.existing %}<a class="btn small secondary" href="{{ url_for('fleet.kit_env', pid=p.id) }}">⬇ .env for Vercel</a>{% endif %}{% endif %}</div></div>
+
+{% if p %}
+<nav class="fp-nav" aria-label="Sections"><a href="#overview">Overview</a><a href="#details">Details</a><a href="#licence">Licence & updates</a><a href="#features">Features</a><a href="#kit">Setup kit</a><a href="#remove">Remove</a></nav>
+
+<section class="section" id="overview"><header><h2>Overview</h2></header><div class="body">
+<div class="fp-cards">
+  <div class="fp-card"><small>Licence</small><b>{{ p.status|capitalize }}</b><div class="hint">{% if left is none %}no end date{% elif left < 0 %}ended {{ -left }} days ago{% else %}{{ left }} days left{% endif %}</div></div>
+  <div class="fp-card"><small>Last seen</small><b>{{ p.last_seen.strftime('%d %b, %I:%M %p') if p.last_seen else '—' }}</b><div class="hint">{% if p.last_url %}<a href="{{ p.last_url }}" target="_blank" rel="noopener">{{ p.last_url.replace('https://','') }}</a>{% else %}site address appears after its first check-in{% endif %}</div></div>
+  <div class="fp-card"><small>Version</small><b>{{ p.last_version or '—' }}</b><div class="hint">{{ p.github_repo or 'no repository yet' }}</div></div>
+  <div class="fp-card"><small>Last Daily Closing</small><b>{{ (p.last_stats or {}).get('last_day') or '—' }}</b><div class="hint">{{ (p.last_stats or {}).get('users') or 0 }} active login(s)</div></div>
+</div>
+{% set steps_ok = [(p.github_repo != '', 'Repository written'), (p.last_version != '', 'Code running on Vercel'), (p.last_seen is not none, 'Licence checked in'), (p.status == 'active' and (left is none or left >= 0), 'Licence active')] %}
+<div class="fp-prog">{% for ok, label in steps_ok %}<div><span aria-hidden="true">{{ '✅' if ok else '⬜' }}</span><span>{{ label }}</span></div>{% endfor %}</div>
+</div></section>
+{% endif %}
 
 <form method="post" action="{{ url_for('fleet.pump', pid=p.id) if p else url_for('fleet.new') }}">{{ hidden() }}
-<section class="section"><header><h2>Pump details</h2><small>shown in the pump's software, bills and PDFs</small></header><div class="body"><div class="fields">
+<section class="section" id="details"><header><h2>Pump details</h2><small>shown in the pump's software, bills and PDFs</small></header><div class="body"><div class="fields">
 <div><label>Pump name *</label><input name="name" required value="{{ p.name if p else '' }}" placeholder="e.g. Ram Fuels"></div>
 <div><label>Tagline</label><input name="tagline" value="{{ p.tagline if p else '' }}" placeholder="e.g. IOCL dealer · Cuttack"></div>
 <div><label>Place</label><input name="place" value="{{ p.place if p else '' }}" placeholder="e.g. Cuttack, Odisha"></div>
 <div><label>Address</label><input name="address" value="{{ p.address if p else '' }}"></div>
-<div><label>Pump phone</label><input name="phone" value="{{ p.phone if p else '' }}"></div>
-<div><label>GSTIN</label><input name="gstin" value="{{ p.gstin if p else '' }}" maxlength="15"></div>
+<div><label>Pump phone</label><input name="phone" value="{{ p.phone if p else '' }}" inputmode="tel"></div>
+<div><label>GSTIN</label><input name="gstin" value="{{ p.gstin if p else '' }}" maxlength="15" style="text-transform:uppercase"></div>
 <div><label>Owner's name</label><input name="owner_name" value="{{ p.owner_name if p else '' }}"></div>
-<div><label>Owner's phone</label><input name="owner_phone" value="{{ p.owner_phone if p else '' }}"></div>
+<div><label>Owner's phone</label><input name="owner_phone" value="{{ p.owner_phone if p else '' }}" inputmode="tel"></div>
+<div><label>WhatsApp users <small>(for WA_OWNERS)</small></label><input name="wa_owners" value="{{ p.wa_owners if p else '' }}" placeholder="919876543210:owner,919812345678:manager"></div>
+<div><label>Notes <small>(only you see these)</small></label><input name="notes" value="{{ p.notes if p else '' }}" placeholder="e.g. paid ₹12,000 on 1 Dec"></div>
 </div></div></section>
 
-<section class="section"><header><h2>Licence & updates</h2></header><div class="body"><div class="fields">
-<div><label>Status</label><select name="status"><option value="active">Active</option><option value="suspended" {{ 'selected' if p and p.status == 'suspended' }}>Suspended (pump is locked)</option></select></div>
+<section class="section" id="licence"><header><h2>Licence & updates</h2></header><div class="body"><div class="fields">
+<div><label>Status</label><select name="status"><option value="active">Active</option><option value="suspended" {{ 'selected' if p and p.status == 'suspended' }}>Suspended — the pump shows a lock screen</option></select></div>
 <div><label>Valid until</label><input type="date" name="valid_until" value="{{ (p.valid_until.isoformat() if p.valid_until else '') if p else default_until.isoformat() }}"></div>
-<div><label>Pump's GitHub repository</label><input name="github_repo" value="{{ p.github_repo if p else '' }}" placeholder="owner/repo — add later if not ready"></div>
+<div><label>Pump's website address</label><input name="site" value="{{ p.last_url if p else '' }}" placeholder="e.g. ram-fuels.vercel.app — after its first deploy"></div>
+<div><label>Pump's GitHub repository</label><input name="github_repo" value="{{ p.github_repo if p else '' }}" placeholder="owner/repo — can be added later"></div>
 <div><label>Message on the lock screen</label><input name="message" value="{{ p.message if p else '' }}" placeholder="e.g. Please pay the yearly fee to restart"></div>
 </div>
-<label style="display:block;margin-top:10px"><input type="checkbox" name="auto_update" value="1" {{ 'checked' if not p or p.auto_update }}> Get every update automatically</label>
-<label style="display:block;margin-top:6px"><input type="checkbox" name="existing" value="1" {{ 'checked' if p and p.existing }}> This pump is already running (e.g. Sai Fuel Mart) — it only joins the fleet, keeps its own database and data</label>
-<p class="hint">Suspended or expired (3 days after “valid until”) → the pump's software shows a lock screen. Its data stays safe in its own Supabase.</p></div></section>
+<label class="fp-sw"><input type="checkbox" name="auto_update" value="1" {{ 'checked' if not p or p.auto_update }}><span><b>Get every update automatically</b><small>Untick to keep this pump on its current version.</small></span></label>
+<label class="fp-sw"><input type="checkbox" name="existing" value="1" {{ 'checked' if p and p.existing }}><span><b>Already-running pump</b><small>e.g. Sai Fuel Mart — it only joins FleetPump and keeps its own database, logins and data.</small></span></label>
+<p class="hint">Suspended, or 3 days after “valid until” → lock screen (data stays safe). It warns 7 days before the end.</p></div></section>
 
-<section class="section"><header><h2>Features for this pump</h2></header><div class="body">
-{% for k, v in FEATURES.items() %}<label style="display:block;margin:4px 0"><input type="checkbox" name="f_{{ k }}" value="1"
- {{ 'checked' if (p and p.features.get(k, true)) or (not p and k not in OFF) }}> {{ v[0] }}</label>{% endfor %}
-<p class="hint">Daily Closing, nozzles, tanks, credit transport, party accounts, lube, attendance, reports and settings are always on.</p></div></section>
-<p class="btnrow"><button class="btn">{{ 'Save' if p else '⚙ Generate' }}</button></p></form>
+<section class="section" id="features"><header><h2>Features for this pump</h2><small>Daily Closing, nozzles, tanks, credit transport, parties, lube, attendance and reports are always on</small></header><div class="body">
+{% for k, v in FEATURES.items() %}<label class="fp-sw"><input type="checkbox" name="f_{{ k }}" value="1" {{ 'checked' if (p and p.features.get(k, true)) or (not p and k not in OFF) }}>
+<span><b>{{ v[0].split(' (')[0] }}</b>{% if '(' in v[0] %}<small>{{ v[0].split(' (',1)[1].rstrip(')') }}</small>{% endif %}</span></label>{% endfor %}
+</div></section>
+<p class="btnrow" style="padding:8px 0"><button class="btn">{{ 'Save changes' if p else '⚙ Generate this pump' }}</button>{% if p %}<span class="hint">The pump picks changes up within 6 hours, or at once with Settings → Licence → Check now.</span>{% endif %}</p></form>
 
 {% if p %}
 <section class="section"><header><h2>Renew</h2></header><form method="post" action="{{ url_for('fleet.renew', pid=p.id) }}" class="body btnrow">{{ hidden() }}
 <select name="months" style="width:auto"><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12" selected>12 months</option></select>
-<button class="btn small secondary">Renew (and activate)</button></form></section>
+<button class="btn small secondary">Renew and activate</button><span class="hint">Adds to the current end date (or today if it has ended).</span></form></section>
 
-<section class="section" id="kit"><header><h2>🧰 Setup kit — put {{ p.name }} online</h2><a class="btn small secondary" href="{{ url_for('fleet.kit_txt', pid=p.id) }}">⬇ Download</a></header><div class="body">
-<ol style="line-height:1.8;padding-left:20px;margin-top:0">{% for s in kit.steps %}<li><b>{{ s.title }}</b><ul style="margin:2px 0 8px">{% for l in s.lines %}<li>{{ l }}</li>{% endfor %}</ul></li>{% endfor %}</ol>
-<h3 style="margin:12px 0 6px">Environment variables (Vercel → Settings → Environment Variables)</h3>
-<div class="tablewrap"><table class="mini"><thead><tr><th>Name</th><th>Value</th><th></th></tr></thead><tbody>
-{% for n, v, why in kit.env %}<tr><td><code>{{ n }}</code></td><td><code style="word-break:break-all">{{ v }}</code></td><td><small>{{ why }}</small></td></tr>{% endfor %}</tbody></table></div>
-{% if not p.existing %}<p class="hint">Keep SECRET_KEY and SETUP_CODE private — give them only to the pump owner.</p>{% endif %}</div></section>
+<section class="section" id="kit"><header><h2>🧰 Setup kit — put {{ p.name }} online</h2>
+<div class="btnrow"><a class="btn small secondary" href="{{ url_for('fleet.kit_txt', pid=p.id) }}">⬇ Whole kit (.txt)</a>{% if not p.existing %}<a class="btn small secondary" href="{{ url_for('fleet.kit_env', pid=p.id) }}">⬇ .env</a><a class="btn small secondary" href="{{ url_for('fleet.schema_sql') }}">⬇ Database SQL</a>{% endif %}</div></header><div class="body">
+<p class="hint" style="margin-top:0">Tick each step when it's done — the ticks are kept on this device.</p>
+{% for s in kit.steps %}<div class="fp-step" data-step="{{ p.id }}-{{ s.key }}"><header><span class="num">{{ loop.index }}</span><b>{{ s.title }}</b>
+<label class="hint" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-done> done</label></header>
+<ul>{% for l in s.lines %}<li>{{ l }}</li>{% endfor %}</ul></div>{% endfor %}
 
-<section class="section"><header><h2>Remove</h2></header><form method="post" action="{{ url_for('fleet.delete', pid=p.id) }}" class="body btnrow" data-confirm="Remove {{ p.name }}? Its licence key stops working and the pump locks.">{{ hidden() }}
-<button class="btn small danger">Remove this pump</button><span class="hint">Its data stays in its own Supabase.</span></form></section>
+<h3 style="margin:18px 0 6px">Vercel → Settings → Environment Variables</h3>
+{% if not p.existing %}<p class="hint" style="margin-top:0">Fastest: copy the .env block and paste it into Vercel's first “Key” box — Vercel fills every row at once. Then fill the empty ones.</p>
+<textarea class="fp-envblock" id="envblock" readonly aria-label=".env block">{{ kit.env_text }}</textarea>
+<p class="btnrow"><button type="button" class="btn small" data-copy-from="#envblock">Copy .env block</button></p>{% endif %}
+{% for g in kit.groups %}<div class="fp-group"><h3>{{ g.title }}{% if not g.needed %} <span class="fp-chip">only if you switch on {{ g.feature or 'it' }}</span>{% endif %}</h3>
+<div class="tablewrap"><table class="mini fp-env"><thead><tr><th>Name</th><th>Value</th><th>What it is · where to get it</th></tr></thead><tbody>
+{% for it in g["items"] %}<tr><td><code>{{ it.name }}</code><br><span class="need {{ it.need }}">{{ {'yes':'required','feature':'needed for this','optional':'optional'}[it.need] }}</span></td>
+<td>{% if it.value %}<code>{{ it.value }}</code> <button type="button" class="btn small secondary fp-copy" data-copy="{{ it.value }}" aria-label="Copy {{ it.name }}">Copy</button>{% else %}<span class="hint">fill in</span>{% endif %}</td>
+<td>{{ it.help }}<br><small class="hint">{{ it.where }}</small></td></tr>{% endfor %}</tbody></table></div></div>{% endfor %}
+
+{% if kit.robot %}<h3 style="margin:18px 0 6px">GitHub → pump repository → Settings → Secrets and variables → Actions (Tally robot)</h3>
+<div class="tablewrap"><table class="mini fp-env"><tbody>{% for r in kit.robot %}<tr><td><code>{{ r.name }}</code></td>
+<td>{% if r.value %}<code>{{ r.value }}</code> <button type="button" class="btn small secondary fp-copy" data-copy="{{ r.value }}">Copy</button>{% else %}<span class="hint">fill in</span>{% endif %}</td><td>{{ r.help }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if not p.existing %}<p class="hint">Keep SECRET_KEY, SETUP_CODE, CRON_SECRET and the service key private — only for the pump owner.</p>{% endif %}
+</div></section>
+
+<section class="section" id="remove"><header><h2>Remove</h2></header><form method="post" action="{{ url_for('fleet.delete', pid=p.id) }}" class="body btnrow" data-confirm="Remove {{ p.name }}? Its licence key stops working and the pump locks.">{{ hidden() }}
+<button class="btn small danger">Remove this pump</button><span class="hint">Its licence stops working; its data stays in its own Supabase.</span></form></section>
+
+<script>
+(function(){
+  function copy(t, b){ var done=function(){var o=b.textContent;b.textContent="Copied ✓";setTimeout(function(){b.textContent=o},1400)};
+    if(navigator.clipboard){navigator.clipboard.writeText(t).then(done,function(){fallback(t);done()})}else{fallback(t);done()} }
+  function fallback(t){var a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy")}catch(e){}a.remove()}
+  document.querySelectorAll("[data-copy]").forEach(function(b){b.addEventListener("click",function(){copy(b.dataset.copy,b)})});
+  document.querySelectorAll("[data-copy-from]").forEach(function(b){b.addEventListener("click",function(){copy(document.querySelector(b.dataset.copyFrom).value,b)})});
+  document.querySelectorAll("[data-step]").forEach(function(s){var k="fpstep:"+s.dataset.step,c=s.querySelector("[data-done]");
+    try{if(localStorage.getItem(k)==="1"){c.checked=true;s.classList.add("done")}}catch(e){}
+    c.addEventListener("change",function(){s.classList.toggle("done",c.checked);try{localStorage.setItem(k,c.checked?"1":"0")}catch(e){}})});
+})();
+</script>
 {% endif %}
 {% endblock %}
