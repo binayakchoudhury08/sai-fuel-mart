@@ -162,6 +162,12 @@ def check_in(force=False):
             for k, v in (ans.get("profile") or {}).items():   # the pump's own name, place, address … from the master
                 if k in PROFILE_KEYS and v:
                     _put(cur, k, v)
+            bo = ans.get("bootstrap_owner")
+            if bo:                                           # first start: the owner's login made by FleetPump
+                cur.execute("SELECT COUNT(*) AS n FROM users")
+                if cur.fetchone()["n"] == 0 and bo.get("username") and str(bo.get("password_hash", "")).startswith("pbkdf2:"):
+                    cur.execute("INSERT INTO users (username, full_name, password_hash, role) VALUES (%s,%s,%s,'owner')",
+                                (bo["username"], (bo.get("full_name") or "")[:100], bo["password_hash"]))
         else:
             s["error"] = ans.get("error") or "no answer"
         _put(cur, "licence_state", s)
@@ -222,9 +228,14 @@ def answer(cur, payload):
                  json.dumps(payload.get("stats") or {}), p["id"]))
     profile = {"station_name": p["name"], "brand_tagline": p["tagline"], "station_place": p["place"],
                "station_address": p["address"], "station_phone": p["phone"], "station_gstin": p["gstin"]}
-    return {"status": p["status"], "valid_until": p["valid_until"].isoformat() if p["valid_until"] else None,
-            "features": p["features"] or {}, "profile": {k: v for k, v in profile.items() if v},
-            "message": p["message"] or ""}
+    out = {"status": p["status"], "valid_until": p["valid_until"].isoformat() if p["valid_until"] else None,
+           "features": p["features"] or {}, "profile": {k: v for k, v in profile.items() if v},
+           "message": p["message"] or ""}
+    if (payload.get("stats") or {}).get("users") == 0 and p.get("owner_username") and p.get("owner_pw_hash"):
+        # a brand-new pump with no logins yet: its owner gets the same login as on FleetPump
+        out["bootstrap_owner"] = {"username": p["owner_username"], "password_hash": p["owner_pw_hash"],
+                                  "full_name": p["owner_name"] or p["name"]}
+    return out
 
 
 # ------------------------------------------------------------------ every setting a pump's Vercel can have

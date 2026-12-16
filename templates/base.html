@@ -23,12 +23,12 @@
 <nav class="sheet" aria-label="All sections">
   <label class="grab" for="more" aria-label="Close menu"></label>
   <div class="tiles">
-  {% if fleet_console %}<a class="tile" href="{{ url_for('fleet.index') }}"><b>Pumps</b></a><a class="tile" href="{{ url_for('fleet.new') }}"><b>Generate a pump</b></a><a class="tile" href="{{ url_for('auth.users') }}"><b>Users</b></a>{% endif %}
+  {% if fleet_console and user and user.fleet_pump_id %}<a class="tile" href="{{ url_for('fleet.my') }}"><b>My pump</b></a>{% elif fleet_console %}<a class="tile" href="{{ url_for('fleet.index') }}"><b>Pumps</b></a><a class="tile" href="{{ url_for('fleet.new') }}"><b>Generate a pump</b></a><a class="tile" href="{{ url_for('auth.users') }}"><b>Users</b></a>{% endif %}
   {% for e, icon, label, desc, color, perm, match in (M.MODULES + M.EXTRA) if not fleet_console and allowed(perm)|trim != '' and ep_on(e) %}
     <a class="tile" href="{{ url_for(e) }}" style="--mc:var({{ color }})"><span class="modicon"><svg><use href="#i-{{ icon }}"/></svg></span><b>{{ label }}</b></a>
   {% endfor %}
   </div>
-  <div class="who"><span><b>{{ user.full_name or user.username }}</b> <span class="badge">{{ ROLE_LABEL[user.role] }}</span></span>
+  <div class="who"><span><b>{{ user.full_name or user.username }}</b> <span class="badge">{{ 'Pump owner' if (fleet_console and user.fleet_pump_id) else ('FleetPump admin' if fleet_console else ROLE_LABEL[user.role]) }}</span></span>
     <span><a href="{{ url_for('auth.change_password') }}">Password</a> · <form method="post" action="{{ url_for('auth.logout') }}" style="display:inline"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="linkbtn">Sign out</button></form></span></div>
 </nav>
 <div class="shell" id="shell">
@@ -44,7 +44,10 @@
                          ('Automation', url_for('main.automation_settings'), 'owner'), ('Bill Messages', url_for('messages.history'), 'bills'),
                          ('Fleet (pumps)' if fleet_master else 'Licence', url_for('fleet.index') if fleet_master else url_for('fleet.licence'), 'owner'), ('Photos', url_for('admin.settings') ~ '#photo', 'owner'),
                          ('System', url_for('admin.settings') ~ '#history', 'setup')] } %}
-    {% if fleet_console %}
+    {% if fleet_console and user and user.fleet_pump_id %}
+      <a class="nav" href="{{ url_for('fleet.my') }}" aria-current="page"><span class="ico"><svg><use href="#i-menu"/></svg></span><span class="lbl">My pump</span></a>
+      <a class="nav" href="{{ url_for('auth.change_password') }}"><span class="ico"><svg><use href="#i-menu"/></svg></span><span class="lbl">Change password</span></a>
+    {% elif fleet_console %}
       <a class="nav" href="{{ url_for('fleet.index') }}" {% if ep.startswith('fleet.') %}aria-current="page"{% endif %}><span class="ico"><svg><use href="#i-menu"/></svg></span><span class="lbl">Pumps</span></a>
       <a class="nav" href="{{ url_for('fleet.new') }}"><span class="ico"><svg><use href="#i-menu"/></svg></span><span class="lbl">Generate a pump</span></a>
       <a class="nav" href="{{ url_for('auth.users') }}" {% if ep.startswith('auth.') %}aria-current="page"{% endif %}><span class="ico"><svg><use href="#i-menu"/></svg></span><span class="lbl">Users</span></a>
@@ -86,8 +89,8 @@
       <span class="when">{{ now.strftime('%d %b %Y') }} <span class="sep">|</span> {{ now.strftime('%I:%M %p') }}</span>
       {% set ac = alert_count() %}
       <a class="bell" href="{{ url_for('main.alerts') }}" aria-label="Alerts"><svg><use href="#i-bell"/></svg>{% if ac %}<span class="count">{{ ac }}</span>{% endif %}</a>
-      <details class="usermenu"><summary><span class="avatar">{{ (user.full_name or user.username)[:1]|upper }}</span><span class="uname">{{ user.full_name or user.username }}<small>{{ ROLE_LABEL[user.role] }}</small></span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
-        <div class="menu"><div class="muted" style="padding:6px 10px 8px">{{ ROLE_LABEL[user.role] }}</div>
+      <details class="usermenu"><summary><span class="avatar">{{ (user.full_name or user.username)[:1]|upper }}</span><span class="uname">{{ user.full_name or user.username }}<small>{{ 'Pump owner' if (fleet_console and user.fleet_pump_id) else ('FleetPump admin' if fleet_console else ROLE_LABEL[user.role]) }}</small></span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
+        <div class="menu"><div class="muted" style="padding:6px 10px 8px">{{ 'Pump owner' if (fleet_console and user.fleet_pump_id) else ('FleetPump admin' if fleet_console else ROLE_LABEL[user.role]) }}</div>
           <a href="{{ url_for('auth.change_password') }}">Change password</a>
           <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button>Sign out</button></form></div></details>
     </header>
@@ -101,13 +104,13 @@
     </main>
   </div>
 </div>
-<nav class="tabbar" aria-label="Quick">
+{% if not fleet_console %}<nav class="tabbar" aria-label="Quick">
   <a href="{{ url_for('main.dashboard') }}" {% if ep=='main.dashboard' %}aria-current="page"{% endif %}><svg><use href="#i-home"/></svg>Home</a>
   <a href="{{ url_for('day.day_today') }}" {% if ep.startswith('day.') %}aria-current="page"{% endif %}><svg><use href="#i-day"/></svg>Closing</a>
   <a href="{{ url_for('reports.index') }}" {% if ep.startswith('reports.') %}aria-current="page"{% endif %}><svg><use href="#i-chart"/></svg>Reports</a>
   <a href="{{ url_for('admin.settings') }}" {% if ep.startswith('admin.settings') %}aria-current="page"{% endif %}><svg><use href="#i-cog"/></svg>Settings</a>
   <label for="more" role="button" tabindex="0"><svg><use href="#i-menu"/></svg>More</label>
-</nav>
+</nav>{% endif %}
 {% else %}
 {% block bare %}{% endblock %}
 {% endif %}

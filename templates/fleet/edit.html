@@ -27,7 +27,10 @@ body.dark .fp-nav{background:#0B1328}
 .fp-env td{vertical-align:top}.fp-env code{word-break:break-all}.fp-env .need{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--sunk);color:var(--muted);white-space:nowrap}
 .fp-env .need.yes{background:#FDECEC;color:#B42318}.fp-copy{padding:2px 8px;font-size:12px}
 .fp-envblock{width:100%;min-height:180px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
-.fp-group{margin-top:14px}.fp-group h3{margin:0 0 6px;font-size:15px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fp-group{margin-top:14px}
+.num-badge{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--info-bg);color:var(--info);font-size:13px;margin-right:6px;vertical-align:2px}
+.fp-launch{list-style:none;margin:0;padding:0}.fp-launch li{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line-2)}
+.fp-launch li span:nth-child(2){flex:1}.fp-launch small{display:block;color:var(--muted)}.fp-launch .msg{color:var(--ink-2)}.fp-launch .dot{width:24px;text-align:center}.fp-group h3{margin:0 0 6px;font-size:15px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 </style>
 
 {% set left = (p.valid_until - today).days if p and p.valid_until else none %}
@@ -44,7 +47,7 @@ body.dark .fp-nav{background:#0B1328}
 {% if p %}<a class="btn small secondary" href="{{ url_for('fleet.kit_txt', pid=p.id) }}">⬇ Setup kit</a>{% if not p.existing %}<a class="btn small secondary" href="{{ url_for('fleet.kit_env', pid=p.id) }}">⬇ .env for Vercel</a>{% endif %}{% endif %}</div></div>
 
 {% if p %}
-<nav class="fp-nav" aria-label="Sections"><a href="#overview">Overview</a><a href="#details">Details</a><a href="#licence">Licence & updates</a><a href="#features">Features</a><a href="#kit">Setup kit</a><a href="#remove">Remove</a></nav>
+<nav class="fp-nav" aria-label="Sections"><a href="#overview">Overview</a><a href="#details">Details</a><a href="#licence">Licence</a><a href="#features">Features</a>{% if not p.existing %}<a href="#gmail">1 Gmail</a><a href="#keys">2 Keys</a><a href="#launch">3 Launch</a><a href="#owner">4 Owner & kit</a>{% endif %}<a href="#kit">Manual kit</a><a href="#remove">Remove</a></nav>
 
 <section class="section" id="overview"><header><h2>Overview</h2></header><div class="body">
 <div class="fp-cards">
@@ -88,6 +91,91 @@ body.dark .fp-nav{background:#0B1328}
 <span><b>{{ v[0].split(' (')[0] }}</b>{% if '(' in v[0] %}<small>{{ v[0].split(' (',1)[1].rstrip(')') }}</small>{% endif %}</span></label>{% endfor %}
 </div></section>
 <p class="btnrow" style="padding:8px 0"><button class="btn">{{ 'Save changes' if p else '⚙ Generate this pump' }}</button>{% if p %}<span class="hint">The pump picks changes up within 6 hours, or at once with Settings → Licence → Check now.</span>{% endif %}</p></form>
+
+{% if p and not p.existing %}
+{# ======================= the launch wizard ======================= #}
+<section class="section" id="gmail"><header><h2><span class="num-badge">1</span> Gmail for {{ p.name }}</h2>
+<span class="fp-chip {{ 'ok' if p.gmail_done else 'warn' }}">{{ 'done' if p.gmail_done else 'to do' }}</span></header><div class="body">
+<p class="hint" style="margin-top:0">Use this Gmail for the pump's Supabase (and its own Vercel, if it gets one). Google only lets a person create Gmail accounts (phone check), so create it yourself with the details below, then tick “created”.</p>
+<form method="post" action="{{ url_for('fleet.gmail_save', pid=p.id) }}">{{ hidden() }}<div class="fields">
+<div><label>Gmail address</label><input name="gmail" value="{{ p.gmail }}" list="gmail-ideas" autocomplete="off">
+<datalist id="gmail-ideas">{% for x in gmail_ideas %}<option value="{{ x }}">{% endfor %}</datalist>
+<small class="hint">If taken, try: {{ gmail_ideas[1:]|join(' · ') }}</small></div>
+<div><label>Password</label><div style="display:flex;gap:6px"><input name="gmail_pw" value="{{ gmail_pw }}" autocomplete="off" style="font-family:ui-monospace,monospace">
+<button type="button" class="btn small secondary fp-copy" data-copy="{{ gmail_pw }}">Copy</button></div></div>
+</div>
+<div class="btnrow" style="margin-top:10px"><a class="btn small secondary" href="https://accounts.google.com/signup" target="_blank" rel="noopener">Open Google sign-up ↗</a>
+<label class="fp-sw" style="border:0;padding:0"><input type="checkbox" name="done" value="1" {{ 'checked' if p.gmail_done }}><span><b>Gmail created</b></span></label>
+<button class="btn small">Save</button><button class="btn small secondary" name="new_pw" value="1">New password</button></div></form></div></section>
+
+<section class="section" id="keys"><header><h2><span class="num-badge">2</span> Keys — every setting of {{ p.name }}'s Vercel</h2><small>stored encrypted · generated ones are filled in already</small></header><div class="body">
+<form method="post" action="{{ url_for('fleet.keys_save', pid=p.id) }}">{{ hidden() }}
+{% set ns = namespace(group='') %}
+{% for grp, name, need, help_, where in names %}{% if grp != ns.group %}{% if ns.group %}</div>{% endif %}{% set ns.group = grp %}<h3 style="margin:14px 0 6px;font-size:15px">{{ grp }}</h3><div class="fields">{% endif %}
+<div><label>{{ name }} {% if need == 'yes' %}<span class="need yes" style="font-size:11px;color:#B42318">required</span>{% elif need == 'optional' %}<small class="hint">optional</small>{% endif %}</label>
+<input name="k_{{ name }}" value="{{ keys.get(name, '') }}" autocomplete="off" spellcheck="false" style="font-family:ui-monospace,monospace;font-size:13px" placeholder="{{ 'paste here' if need != 'optional' else '' }}">
+<small class="hint">{{ help_ }} {{ where }}</small></div>
+{% endfor %}{% if ns.group %}</div>{% endif %}
+<h3 style="margin:14px 0 6px;font-size:15px">Made by FleetPump (no need to paste)</h3>
+<div class="tablewrap"><table class="mini fp-env"><tbody>
+{% for g in kit.groups %}{% for it in g["items"] if it.value %}<tr><td><code>{{ it.name }}</code></td><td><code>{{ it.value }}</code></td></tr>{% endfor %}{% endfor %}
+</tbody></table></div>
+<div class="btnrow" style="margin-top:10px"><input name="reason" placeholder="Why (optional, kept in the change log)" style="flex:1;min-width:220px"><button class="btn">Save keys</button></div>
+{% if p.vercel_project %}<p class="hint">Saving also sends the settings to its Vercel and redeploys.</p>{% endif %}
+</form></div></section>
+
+<section class="section" id="launch"><header><h2><span class="num-badge">3</span> Launch — GitHub, Vercel, deploy</h2>
+{% if p.last_url %}<a class="btn small" href="{{ p.last_url }}" target="_blank" rel="noopener">Open {{ p.last_url.replace('https://','') }} ↗</a>{% endif %}</header><div class="body">
+{% if not vercel_ready and not keys.get('VERCEL_TOKEN') %}<div class="flash error">No Vercel token yet: add <code>VERCEL_TOKEN</code> (and <code>VERCEL_TEAM_ID</code> for BR LABS) in FleetPump's Vercel settings, or paste the pump's own VERCEL_TOKEN in Keys.</div>{% endif %}
+{% set steps = [('repo','Create its GitHub repository','under ' ~ (repo.split('/')[0]) ~ ' — ' ~ (p.github_repo or 'not yet')), ('code','Copy the latest system into it','GitHub Actions, about 1 minute'), ('vercel','Create its Vercel project with every key','project name ' ~ p.name|lower|replace(' ','')), ('deploy','Deploy','Vercel builds it — 1–3 minutes'), ('live','Check it is live','gives the web address')] %}
+<ol class="fp-launch" id="launchlist">{% for k, title, sub in steps %}<li data-step="{{ k }}" class="{{ 'done' if L.get(k) == 'done' else '' }}"><span class="dot" aria-hidden="true">{{ '✅' if L.get(k) == 'done' else '⬜' }}</span><span><b>{{ title }}</b><small>{{ sub }}</small><small class="msg" role="status"></small></span>
+<button type="button" class="btn small secondary" data-run="{{ k }}">{{ 'Again' if L.get(k) == 'done' else 'Run' }}</button></li>{% endfor %}</ol>
+<p class="btnrow"><button type="button" class="btn" id="launchall">🚀 Launch {{ p.name }} (all steps)</button><span class="hint">Keep this page open — it takes 3–5 minutes.</span></p>
+</div></section>
+
+<section class="section" id="owner"><header><h2><span class="num-badge">4</span> Owner login & licence kit</h2></header><div class="body">
+<div class="fp-cards">
+ <div class="fp-card"><small>FleetPump login (owner)</small><b>{{ p.owner_username or '—' }}</b><div class="hint">Password: <code>{{ owner_pw or '—' }}</code> {% if owner_pw %}<button type="button" class="btn small secondary fp-copy" data-copy="{{ owner_pw }}">Copy</button>{% endif %}</div></div>
+ <div class="fp-card"><small>Sign in at</small><b style="font-size:15px">{{ master_url.replace('https://','') }}</b><div class="hint">same login also works on the pump's own site the first time</div></div>
+ <div class="fp-card"><small>Pump system</small><b style="font-size:15px">{{ p.last_url.replace('https://','') if p.last_url else 'after Launch' }}</b><div class="hint">where the owner runs the pump every day</div></div>
+</div>
+{% set msg = "Welcome to your pump software — " ~ p.name ~ "\n\nYour pump system (daily work): " ~ (p.last_url or 'coming soon') ~ "\nYour account and licence: " ~ master_url ~ "\nUsername: " ~ (p.owner_username or '') ~ "\nPassword: " ~ (owner_pw or '') ~ "\nLicence key: " ~ p.licence_key ~ (("\nValid until: " ~ p.valid_until.strftime('%d %b %Y')) if p.valid_until else '') ~ "\n\nUse the same username and password on your pump system. Change the password there after the first login." %}
+<label>Message for the owner (WhatsApp / email)</label><textarea class="fp-envblock" id="ownermsg" style="min-height:170px" readonly>{{ msg }}</textarea>
+<div class="btnrow" style="margin-top:8px"><button type="button" class="btn small" data-copy-from="#ownermsg">Copy message</button>
+{% if p.owner_phone %}<a class="btn small secondary" target="_blank" rel="noopener" href="https://wa.me/{{ ('91' ~ p.owner_phone) if p.owner_phone|length == 10 else p.owner_phone }}?text={{ msg|urlencode }}">Send on WhatsApp ↗</a>{% endif %}
+<form method="post" action="{{ url_for('fleet.owner_reset', pid=p.id) }}" style="display:inline" data-confirm="Make a new password for {{ p.owner_username }}?">{{ hidden() }}<button class="btn small secondary">New password</button></form></div>
+
+<h3 style="margin:18px 0 6px;font-size:15px">🔐 Unlock code — lets the owner change their keys once</h3>
+<form method="post" action="{{ url_for('fleet.unlock_code', pid=p.id) }}" class="btnrow">{{ hidden() }}<input name="note" placeholder="Note (e.g. new Gemini key)" style="flex:1;min-width:200px"><button class="btn small">Make an unlock code</button></form>
+<p class="hint">The owner sees their keys locked. They enter this code and a reason; the keys open for 30 minutes, then lock again. One use, valid 24 hours.</p>
+{% if unlocks %}<div class="tablewrap"><table class="mini"><thead><tr><th>Made</th><th>Note</th><th>Used</th><th>Reason given</th></tr></thead><tbody>
+{% for u in unlocks %}<tr><td>{{ u.created_at.strftime('%d %b %H:%M') }}</td><td>{{ u.note }}</td><td>{{ u.used_at.strftime('%d %b %H:%M') ~ ' · ' ~ u.used_by if u.used_at else ('expired' if u.expires_at < now else 'not yet') }}</td><td>{{ u.reason or '' }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if changes %}<h3 style="margin:18px 0 6px;font-size:15px">Key changes</h3><div class="tablewrap"><table class="mini"><thead><tr><th>When</th><th>Who</th><th>Changed</th><th>Reason</th></tr></thead><tbody>
+{% for c in changes %}<tr><td>{{ c.at.strftime('%d %b %Y %H:%M') }}</td><td>{{ c.by_user }} <small class="hint">({{ c.who }})</small></td><td><code>{{ c.names }}</code></td><td>{{ c.reason }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+</div></section>
+<script>
+(function(){
+  var list=document.getElementById("launchlist"); if(!list) return;
+  var csrf="{{ csrf_token() }}";
+  function li(k){return list.querySelector('[data-step="'+k+'"]')}
+  function run(k, again){ return new Promise(function(done){
+    var el=li(k), msg=el.querySelector(".msg"), dot=el.querySelector(".dot");
+    function go(){ dot.textContent="⏳";
+      fetch("{{ url_for('fleet.launch_step', pid=p.id, step='STEP') }}".replace("STEP",k)+(again?"?again=1":""),{method:"POST",headers:{"X-CSRF-Token":csrf}})
+      .then(function(r){return r.json()}).then(function(j){ msg.textContent=j.msg||"";
+        if(!j.ok){dot.textContent="❌";done(false);return}
+        if(j.done){dot.textContent="✅";el.classList.add("done");if(j.url){var a=document.querySelector("#launch header a");if(!a){location.hash="launch"}}done(true);return}
+        setTimeout(go,(j.wait||10)*1000) })
+      .catch(function(){msg.textContent="No answer — press Run again.";dot.textContent="❌";done(false)}) }
+    go() }) }
+  list.querySelectorAll("[data-run]").forEach(function(b){b.addEventListener("click",function(){run(b.dataset.run,b.textContent.trim()==="Again")})});
+  var all=document.getElementById("launchall");
+  all.addEventListener("click",async function(){ all.disabled=true;
+    for (const k of ["repo","code","vercel","deploy","live"]) { if(li(k).classList.contains("done") && k!=="deploy" && k!=="live") continue; var ok=await run(k,false); if(!ok){all.disabled=false;return} }
+    all.disabled=false; location.reload() });
+})();
+</script>
+{% endif %}
 
 {% if p %}
 <section class="section"><header><h2>Renew</h2></header><form method="post" action="{{ url_for('fleet.renew', pid=p.id) }}" class="body btnrow">{{ hidden() }}

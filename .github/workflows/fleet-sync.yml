@@ -1,38 +1,54 @@
-# Fleet: every push to main (or "Send update to all pumps now" on the website) copies this code to each client
-# pump's own GitHub repository; each pump's Vercel then deploys it by itself.
+# Fleet: every push to main (or "Send update" / a pump's Launch in FleetPump) copies this code to each pump's own
+# GitHub repository. A pump whose Vercel is linked to its repository deploys by itself; a pump on its own Vercel
+# account (no GitHub link) is deployed here with the Vercel CLI.
 # Runs ONLY where FLEET_MASTER_URL is set (the FleetPump repository) — in the pumps' copies it does nothing.
 name: fleet-sync
 on:
   push:
     branches: [main]
   workflow_dispatch:
-concurrency: { group: fleet-sync, cancel-in-progress: false }
+    inputs:
+      repo:
+        description: "Only this pump repository (owner/repo) — empty = every pump with automatic updates"
+        required: false
+        default: ""
+concurrency: { group: "fleet-sync-${{ github.event.inputs.repo || 'all' }}", cancel-in-progress: false }
 jobs:
   sync:
     if: vars.FLEET_MASTER_URL != ''          # only the FleetPump repository has this variable
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: Copy the code to every pump with automatic updates
+      - name: Copy the code (and deploy pumps without a GitHub link)
         env:
           FLEET_PAT: ${{ secrets.FLEET_PAT }}
           FLEET_API_TOKEN: ${{ secrets.FLEET_API_TOKEN }}
           FLEET_URL: ${{ vars.FLEET_MASTER_URL }}
+          ONLY: ${{ github.event.inputs.repo }}
         run: |
           if [ -z "$FLEET_PAT" ] || [ -z "$FLEET_URL" ] || [ -z "$FLEET_API_TOKEN" ]; then
             echo "Fleet is not set up yet (FLEET_PAT / FLEET_API_TOKEN secrets, FLEET_MASTER_URL variable) — nothing to do."; exit 0
           fi
-          repos=$(curl -fsS -H "X-Fleet-Token: $FLEET_API_TOKEN" "$FLEET_URL/api/fleet/targets") || { echo "::error::could not get the pump list from $FLEET_URL"; exit 1; }
-          [ -z "$repos" ] && { echo "No pumps to update."; exit 0; }
+          list=$(curl -fsS -G -H "X-Fleet-Token: $FLEET_API_TOKEN" --data-urlencode "repo=$ONLY" "$FLEET_URL/api/fleet/targets") || { echo "::error::could not get the pump list from $FLEET_URL"; exit 1; }
+          [ -z "$list" ] && { echo "No pumps to update."; exit 0; }
           fail=0
-          for r in $repos; do
-            echo "→ $r"
-            if git push --force "https://fleet:${FLEET_PAT}@github.com/${r}.git" HEAD:refs/heads/main 2>&1 | sed "s/${FLEET_PAT}/***/g"; then
-              echo "  ✓ updated"
+          while read -r repo project org tok64; do
+            [ -z "$repo" ] && continue
+            echo "→ $repo"
+            if git push --force "https://fleet:${FLEET_PAT}@github.com/${repo}.git" HEAD:refs/heads/main 2>&1 | sed "s/${FLEET_PAT}/***/g"; then
+              echo "  ✓ code copied"
             else
-              echo "::warning::$r could not be updated (is $GITHUB_REPOSITORY_OWNER a collaborator with Write access?)"; fail=1
+              echo "::warning::$repo could not be updated (is $GITHUB_REPOSITORY_OWNER a collaborator with Write access?)"; fail=1; continue
             fi
-          done
+            if [ -n "$project" ] && [ -n "$tok64" ]; then
+              tok=$(echo "$tok64" | base64 -d); echo "::add-mask::$tok"
+              if VERCEL_ORG_ID="$org" VERCEL_PROJECT_ID="$project" npx --yes vercel@latest deploy --prod --yes --token "$tok" >/dev/null; then
+                echo "  ✓ deployed on its Vercel"
+              else
+                echo "::warning::$repo — Vercel deploy failed"; fail=1
+              fi
+            fi
+          done <<< "$list"
           exit $fail

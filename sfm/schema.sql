@@ -774,3 +774,36 @@ CREATE TABLE IF NOT EXISTS pump.fleet_pumps (
 ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS existing BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS kit JSONB NOT NULL DEFAULT '{}'::jsonb;      -- generated secrets
 ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS wa_owners TEXT NOT NULL DEFAULT '';
+
+-- FleetPump console: launch wizard, keys (encrypted), owner logins, unlock codes
+ALTER TABLE pump.users ADD COLUMN IF NOT EXISTS fleet_pump_id INTEGER;
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS gmail TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS gmail_pw_enc TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS gmail_done BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS keys_enc TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS vercel_project TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS launch JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS owner_username TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS owner_pw_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS owner_pw_enc TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS pump.fleet_unlocks (
+    id          SERIAL PRIMARY KEY,
+    pump_id     INTEGER NOT NULL,
+    code_hash   TEXT NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    created_by  TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at  TIMESTAMPTZ NOT NULL,
+    used_at     TIMESTAMPTZ,
+    used_by     TEXT,
+    reason      TEXT
+);
+CREATE TABLE IF NOT EXISTS pump.fleet_key_changes (
+    id        SERIAL PRIMARY KEY,
+    pump_id   INTEGER NOT NULL,
+    by_user   TEXT NOT NULL,
+    who       TEXT NOT NULL DEFAULT 'admin',      -- admin | owner
+    reason    TEXT NOT NULL DEFAULT '',
+    names     TEXT NOT NULL DEFAULT '',
+    at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

@@ -25,7 +25,7 @@ def _master_only():
 
 
 def _repo():
-    return os.environ.get("GITHUB_REPO") or "binayakchoudhury08/fleetpump"
+    return os.environ.get("GITHUB_REPO") or "brlabs-creation/fleetPumpMain"
 
 
 def _sync_token(cur):
@@ -112,9 +112,12 @@ def new():
                      json.dumps(p["features"]), p["message"], p["notes"], secrets.token_hex(32),
                      f"{secrets.randbelow(900000) + 100000}", p["existing"], p["wa_owners"], p["site"]))
         pid = cur.fetchone()["id"]
+        if not p["existing"]:
+            from .fleet_ops import prepare_new
+            prepare_new(cur, pid, p["name"])
         audit(cur, "create", "fleet_pump", pid, f"Fleet: new pump “{p['name']}” (licence {key})")
-    flash(f"“{p['name']}” generated. Follow the setup kit below to put it online.", "success")
-    return redirect(url_for("fleet.pump", pid=pid) + "#kit")
+    flash(f"“{p['name']}” generated. Next: its Gmail, then its keys, then Launch.", "success")
+    return redirect(url_for("fleet.pump", pid=pid) + ("#kit" if p["existing"] else "#gmail"))
 
 
 def _pump(cur, pid):
@@ -150,8 +153,18 @@ def pump(pid):
             return redirect(url_for("fleet.pump", pid=pid))
         token = _sync_token(cur)
         kit = _ensure_kit(cur, p)
+        from .fleet_ops import gmail_ideas, keys_of, pasted_names
+        from ..secretbox import open_
+        cur.execute("SELECT * FROM fleet_key_changes WHERE pump_id=%s ORDER BY id DESC LIMIT 30", (pid,))
+        changes = cur.fetchall()
+        cur.execute("SELECT * FROM fleet_unlocks WHERE pump_id=%s ORDER BY id DESC LIMIT 10", (pid,))
+        unlocks = cur.fetchall()
     return render_template("fleet/edit.html", p=p, FEATURES=FEATURES, OFF=CLIENT_OFF_BY_DEFAULT,
-                           kit=_kit(p, request.host_url.rstrip("/"), kit), token=token, repo=_repo(), today=date.today())
+                           kit=_kit(p, request.host_url.rstrip("/"), kit), token=token, repo=_repo(), today=date.today(),
+                           keys=keys_of(p), names=pasted_names(), gmail_ideas=gmail_ideas(p["name"]),
+                           gmail_pw=open_(p["gmail_pw_enc"], ""), owner_pw=open_(p["owner_pw_enc"], ""),
+                           changes=changes, unlocks=unlocks, L=p["launch"] or {},
+                           vercel_ready=bool(os.environ.get("VERCEL_TOKEN")), master_url=request.host_url.rstrip("/"))
 
 
 @bp.route("/fleet/<int:pid>/kit.txt")
@@ -412,10 +425,28 @@ def targets():
         token = os.environ.get("FLEET_SYNC_TOKEN", "").strip() or _get(cur, "fleet_sync_token")
         if not token or not secrets.compare_digest(request.headers.get("X-Fleet-Token", ""), token):
             abort(403)
-        cur.execute("""SELECT github_repo FROM fleet_pumps WHERE github_repo <> '' AND auto_update AND status='active'
-                       ORDER BY id""")
-        repos = [r["github_repo"] for r in cur.fetchall()]
-    return Response("\n".join(repos) + ("\n" if repos else ""), mimetype="text/plain")
+        only = (request.args.get("repo") or "").strip()
+        if only:
+            cur.execute("SELECT * FROM fleet_pumps WHERE github_repo=%s", (only,))
+        else:
+            cur.execute("""SELECT * FROM fleet_pumps WHERE github_repo <> '' AND auto_update AND status='active'
+                           ORDER BY id""")
+        lines = []
+        for r in cur.fetchall():
+            line = r["github_repo"]
+            if (r["launch"] or {}).get("mode") == "cli" and r["vercel_project"]:
+                # this pump's Vercel cannot see GitHub: the workflow deploys it with the Vercel CLI
+                import base64
+                from ..secretbox import open_
+                from .. import launch as _l
+                try:
+                    tok, team = _l.vercel_auth(open_(r["keys_enc"], {}) or {})
+                    org = team or (r["launch"] or {}).get("account", "")
+                    line += f" {r['vercel_project']} {org} {base64.b64encode(tok.encode()).decode()}"
+                except Exception:
+                    pass
+            lines.append(line)
+    return Response("\n".join(lines) + ("\n" if lines else ""), mimetype="text/plain")
 
 
 # ------------------------------------------------------------------ client: Settings → Licence
