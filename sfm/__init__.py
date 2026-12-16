@@ -67,6 +67,7 @@ def create_app():
     from .views import tally as tally_views
     from .views import fleet as fleet_views
     from .views import fleet_ops  # noqa: F401 — adds the launch wizard and the owner's page to fleet_views.bp
+    from .views import fleet_hub  # noqa: F401 — console dashboard: live pings, bulk actions, rollout
     for bp in (auth.bp, main.bp, day.bp, parties.bp, lube.bp, tanks.bp, tanks.api, staff.bp, reports.bp,
                admin.bp, transport.bp, proofs.bp, messages.bp, wa_views.bp, tally_views.bp,
                fleet_views.bp, fleet_views.api):

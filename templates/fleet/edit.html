@@ -80,6 +80,8 @@ body.dark .fp-nav{background:#0B1328}
 <div><label>Valid until</label><input type="date" name="valid_until" value="{{ (p.valid_until.isoformat() if p.valid_until else '') if p else default_until.isoformat() }}"></div>
 <div><label>Pump's website address</label><input name="site" value="{{ p.last_url if p else '' }}" placeholder="e.g. ram-fuels.vercel.app — after its first deploy"></div>
 <div><label>Pump's GitHub repository</label><input name="github_repo" value="{{ p.github_repo if p else '' }}" placeholder="pump's own, e.g. ramfuels/ramfuels-pump"></div>
+<div><label>Plan</label><input name="plan" value="{{ p.plan if p else '' }}" list="plans" placeholder="e.g. Standard"><datalist id="plans"><option value="Basic"><option value="Standard"><option value="Pro"><option value="Enterprise"></datalist></div>
+<div><label>Fee per month (₹)</label><input name="fee_monthly" inputmode="decimal" value="{{ ('%g' % p.fee_monthly) if p and p.fee_monthly else '' }}" placeholder="e.g. 1500"><small class="hint">Shown as revenue on the Fleet page.</small></div>
 <div><label>Message on the lock screen</label><input name="message" value="{{ p.message if p else '' }}" placeholder="e.g. Please pay the yearly fee to restart"></div>
 </div>
 <label class="fp-sw"><input type="checkbox" name="auto_update" value="1" {{ 'checked' if not p or p.auto_update }}><span><b>Get every update automatically</b><small>Untick to keep this pump on the version it runs now (every other pump still updates). Tick again → it gets the newest version at once.</small></span></label>

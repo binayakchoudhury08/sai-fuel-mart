@@ -134,14 +134,22 @@ def check_in(force=False):
         s["checked_at"] = time.time()                    # even a failed try waits for the next round
         _put(cur, "licence_state", s)
         stats = {}
+        cur.execute("SAVEPOINT fleet_stats")
         try:
             cur.execute("SELECT COUNT(*) AS n FROM users WHERE active")
             stats["users"] = cur.fetchone()["n"]
             cur.execute("SELECT MAX(business_date) AS d FROM days")
             d = cur.fetchone()["d"]
             stats["last_day"] = d.isoformat() if d else None
+            cur.execute("""SELECT COALESCE(SUM(closing - opening - testing), 0) AS l,
+                                  COALESCE(SUM((closing - opening - testing) * rate), 0) AS r
+                           FROM nozzle_readings WHERE business_date > CURRENT_DATE - 7""")
+            x = cur.fetchone()
+            stats["litres_7d"], stats["sales_7d"] = round(float(x["l"]), 1), round(float(x["r"]))
+            cur.execute("SELECT COUNT(*) AS n FROM days WHERE business_date > CURRENT_DATE - 30 AND status <> 'open'")
+            stats["closed_30d"] = cur.fetchone()["n"]
         except Exception:
-            pass
+            cur.execute("ROLLBACK TO SAVEPOINT fleet_stats")
     try:
         from flask import has_request_context, request
         url = request.host_url.rstrip("/") if has_request_context() else ""

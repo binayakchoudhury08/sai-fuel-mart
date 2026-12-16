@@ -58,6 +58,11 @@ def _form_pump(form):
         raise UserError("Valid until must be a date.")
     out["status"] = "suspended" if form.get("status") == "suspended" else "active"
     out["auto_update"] = form.get("auto_update") == "1"
+    out["plan"] = (form.get("plan") or "").strip()[:40]
+    try:
+        out["fee_monthly"] = max(0, round(float((form.get("fee_monthly") or "0").replace(",", "")), 2))
+    except ValueError:
+        raise UserError("Monthly fee must be a number.")
     out["existing"] = form.get("existing") == "1"
     out["features"] = {k: form.get(f"f_{k}") == "1" for k in FEATURES}
     return out
@@ -72,8 +77,10 @@ def index():
         pumps = cur.fetchall()
         mine = _get(cur, "fleet_self_features", {}) or {}
         token = _sync_token(cur)
+        from .fleet_hub import overview
+        ov = overview(cur, pumps)
     return render_template("fleet/index.html", pumps=pumps, FEATURES=FEATURES, mine=mine, version=version(),
-                           token=token, repo=_repo(), today=date.today(), master_url=request.host_url.rstrip("/"))
+                           token=token, repo=_repo(), today=date.today(), master_url=request.host_url.rstrip("/"), ov=ov)
 
 
 @bp.route("/fleet/self", methods=["POST"])
@@ -112,6 +119,7 @@ def new():
                      json.dumps(p["features"]), p["message"], p["notes"], secrets.token_hex(32),
                      f"{secrets.randbelow(900000) + 100000}", p["existing"], p["wa_owners"], p["site"]))
         pid = cur.fetchone()["id"]
+        cur.execute("UPDATE fleet_pumps SET plan=%s, fee_monthly=%s WHERE id=%s", (p["plan"], p["fee_monthly"], pid))
         if not p["existing"]:
             from .fleet_ops import prepare_new
             prepare_new(cur, pid, p["name"])
@@ -144,6 +152,7 @@ def pump(pid):
                         (f["name"], f["tagline"], f["place"], f["address"], f["phone"], f["gstin"], f["owner_name"],
                          f["owner_phone"], f["github_repo"], f["auto_update"], f["status"], f["valid_until"],
                          json.dumps(f["features"]), f["message"], f["notes"], f["existing"], f["wa_owners"], f["site"], pid))
+            cur.execute("UPDATE fleet_pumps SET plan=%s, fee_monthly=%s WHERE id=%s", (f["plan"], f["fee_monthly"], pid))
             audit(cur, "update", "fleet_pump", pid,
                   f"Fleet: “{f['name']}” saved — {f['status']}, valid until {f['valid_until'] or '—'}, "
                   f"updates {'auto' if f['auto_update'] else 'held'}, off: "

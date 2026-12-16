@@ -1,42 +1,251 @@
 {% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Fleet — your pumps{% endblock %}
 {% block content %}
-<div class="pagehead"><div class="grow"><h1>Fleet — pumps using your software</h1>
-<p>Each pump runs on its own Vercel + Supabase with its own name. Every code change you push goes to all pumps with automatic updates. This site: version {{ version }}.</p></div>
-<div class="btnrow"><a class="btn" href="{{ url_for('fleet.new') }}">➕ Generate a new pump</a>
-<form method="post" action="{{ url_for('fleet.push_now') }}" data-confirm="Send the current code to every pump with automatic updates now?">{{ hidden() }}<button class="btn secondary">⬆ Send update to all pumps now</button></form></div></div>
+<style>
+.fh{--card:var(--surface)}
+body.dark .fh{--card:#111C36}
+.fh-head{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin:4px 0 16px}
+.fh-head h1{font-family:var(--cond);font-size:2rem;letter-spacing:.01em}
+.fh-head p{color:var(--muted);margin:2px 0 0}
+.fh-head .grow{flex:1;min-width:240px}
+.fh-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.fh-kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:14px 16px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.fh-kpi small{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.fh-kpi b{display:block;font:700 1.9rem/1.1 var(--cond);margin-top:4px}
+.fh-kpi .sub{font-size:12.5px;color:var(--muted)}
+.fh-kpi::after{content:"";position:absolute;inset:auto 0 0 0;height:3px;background:var(--k,var(--brand))}
+.fh-grid{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr);gap:16px;align-items:start}
+@media (max-width:1100px){.fh-grid{grid-template-columns:1fr}.fh-grid>aside{display:contents}.fh-grid>aside>.fh-panel:first-child{order:-1}}
+.fh-panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow);margin-bottom:16px}
+.fh-panel>header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line-2);flex-wrap:wrap}
+.fh-panel>header h2{font-size:1rem;flex:1}
+.fh-panel .pad{padding:12px 16px}
+.fh-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line-2)}
+.fh-tools input[type=search]{flex:1;min-width:180px}
+.fh-chip{border:1px solid var(--line);background:var(--sunk);border-radius:999px;padding:5px 11px;font-size:13px;cursor:pointer;color:var(--ink-2)}
+.fh-chip[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:#fff}
+.fh-chip .n{opacity:.75;margin-left:4px}
+.fh-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;padding:14px}
+.fh-card{border:1px solid var(--line);border-radius:var(--r);padding:14px;background:var(--card);display:flex;flex-direction:column;gap:9px;position:relative;transition:box-shadow .15s,transform .15s}
+.fh-card:hover{box-shadow:0 8px 26px rgba(39,46,120,.12);transform:translateY(-1px)}
+.fh-card .top{display:flex;gap:10px;align-items:flex-start}
+.fh-card .top input{margin-top:4px}
+.fh-card h3{font-size:1.05rem;margin:0}
+.fh-card .meta{font-size:12.5px;color:var(--muted)}
+.fh-dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:6px;background:var(--muted);flex:none}
+.fh-dot.online{background:var(--go);box-shadow:0 0 0 4px color-mix(in srgb,var(--go) 20%,transparent);animation:fhp 2.4s infinite}
+.fh-dot.idle{background:var(--warn)} .fh-dot.offline{background:var(--stop)}
+@keyframes fhp{50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--go) 0%,transparent)}}
+.fh-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.fh-tag{font-size:11.5px;border-radius:999px;padding:2px 8px;background:var(--sunk);color:var(--ink-2);white-space:nowrap}
+.fh-tag.go{background:var(--go-bg);color:var(--go)} .fh-tag.stop{background:var(--stop-bg);color:var(--stop)}
+.fh-tag.warn{background:var(--warn-bg);color:var(--warn)} .fh-tag.info{background:var(--info-bg);color:var(--info)}
+body.dark .fh-tag.go,body.dark .fh-tag.stop,body.dark .fh-tag.warn,body.dark .fh-tag.info{background:#16223D}
+.fh-bar{height:6px;border-radius:999px;background:var(--sunk);overflow:hidden}
+.fh-bar i{display:block;height:100%;border-radius:999px;background:var(--go)}
+.fh-bar i.warn{background:var(--warn)} .fh-bar i.stop{background:var(--stop)}
+.fh-mini{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;font-size:12px;color:var(--muted)}
+.fh-mini b{display:block;font:600 1rem/1.2 var(--cond);color:var(--ink)}
+.fh-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
+.fh-list{list-style:none;margin:0;padding:0}
+.fh-list li{display:flex;gap:10px;align-items:center;padding:9px 16px;border-bottom:1px solid var(--line-2);font-size:14px}
+.fh-list li:last-child{border-bottom:0}
+.fh-list li span.t{flex:1}
+.fh-feed li{align-items:flex-start}
+.fh-feed{max-height:420px;overflow:auto}.fh-feed .t{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.fh-feed time{font-size:12px;color:var(--muted);white-space:nowrap;min-width:78px}
+.fh-bulk{position:sticky;bottom:12px;z-index:20;display:none;gap:8px;align-items:center;flex-wrap:wrap;margin:0 14px 14px;padding:10px 12px;border-radius:var(--r);background:var(--rail);color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.25)}
+.fh-bulk.on{display:flex}
+.fh-bulk select{background:#fff;color:#141B34;border-radius:8px}
+.fh-roll{display:flex;gap:14px;align-items:center;flex-wrap:wrap}.fh-roll>div:nth-child(2){flex:1;min-width:220px}
+.fh-ring{--p:0;width:58px;height:58px;border-radius:50%;background:conic-gradient(var(--go) calc(var(--p)*1%),var(--sunk) 0);display:grid;place-items:center;flex:none}
+.fh-ring span{width:44px;height:44px;border-radius:50%;background:var(--card);display:grid;place-items:center;font:700 .95rem var(--cond)}
+.fh-empty{padding:30px 16px;text-align:center;color:var(--muted)}
+.fh-pal{position:fixed;inset:0;background:rgba(10,16,40,.45);display:none;align-items:flex-start;justify-content:center;padding-top:12vh;z-index:100}
+.fh-pal.on{display:flex}
+.fh-pal .box{width:min(560px,92vw);background:var(--card);border-radius:var(--r-lg);box-shadow:0 30px 80px rgba(0,0,0,.35);overflow:hidden}
+.fh-pal input{width:100%;border:0;border-bottom:1px solid var(--line);padding:16px 18px;font-size:16px;border-radius:0;outline:none}
+.fh-pal ul{list-style:none;margin:0;padding:6px;max-height:50vh;overflow:auto}
+.fh-pal li a{display:flex;gap:10px;padding:10px 12px;border-radius:10px;text-decoration:none;color:var(--ink)}
+.fh-pal li a.sel,.fh-pal li a:hover{background:var(--sunk)}
+.fh-pal li small{margin-left:auto}
+kbd{font:12px ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;background:var(--sunk)}
+.fh-view [data-view=table]{display:none} .fh-view.table [data-view=table]{display:block} .fh-view.table [data-view=cards]{display:none}
+</style>
 
-{% set active = pumps|selectattr('status','equalto','active')|list %}
-<div class="stats"><div><b>{{ pumps|length }}</b><span>Pumps</span></div><div><b>{{ active|length }}</b><span>Active</span></div>
-<div><b>{{ pumps|selectattr('status','equalto','suspended')|list|length }}</b><span>Suspended</span></div>
-<div><b>{{ pumps|selectattr('auto_update')|list|length }}</b><span>Get every update</span></div></div>
+<div class="fh">
+<div class="fh-head"><div class="grow"><h1>Fleet control</h1>
+<p>{{ pumps|length }} pump{{ '' if pumps|length == 1 else 's' }} · console {{ version }}{% if ov.sha %} · newest code <code>{{ ov.sha }}</code>{% endif %} · <kbd>Ctrl</kbd>+<kbd>K</kbd> to jump anywhere</p></div>
+<div class="btnrow"><button type="button" class="btn secondary" id="pingall">📡 Check all pumps now</button>
+<a class="btn" href="{{ url_for('fleet.new') }}">➕ Generate a pump</a></div></div>
 
-<section class="section"><header><h2>Pumps</h2></header><div class="body flush tablewrap"><table>
-<thead><tr><th>Pump</th><th>Licence</th><th>Valid until</th><th>Last seen</th><th>Version</th><th>Updates</th><th>Features off</th><th></th></tr></thead><tbody>
-{% for p in pumps %}{% set left = (p.valid_until - today).days if p.valid_until else none %}<tr>
-<td><b>{{ p.name }}</b><br><small>{{ p.place }}{% if p.owner_name %} · {{ p.owner_name }}{% endif %}{% if p.last_url %} · <a href="{{ p.last_url }}" target="_blank" rel="noopener">open</a>{% endif %}</small></td>
-<td>{% if p.status == 'active' %}<span class="badge locked">active</span>{% else %}<span class="badge stop">suspended</span>{% endif %}<br><small><code>{{ p.licence_key }}</code></small></td>
-<td>{% if p.valid_until %}{{ p.valid_until.strftime('%d %b %Y') }}{% if left is not none and left < 0 %} <span class="badge stop">ended</span>{% elif left is not none and left <= 30 %} <span class="badge open">{{ left }} days</span>{% endif %}{% else %}—{% endif %}</td>
-<td>{{ p.last_seen.strftime('%d %b %H:%M') if p.last_seen else 'never' }}{% if p.last_stats and p.last_stats.last_day %}<br><small>last closing {{ p.last_stats.last_day }}</small>{% endif %}</td>
-<td><small>{{ p.last_version or '—' }}</small></td>
-<td>{% if not p.github_repo %}<span class="badge open">not launched</span>{% elif p.auto_update %}auto{% else %}<span class="badge">held</span>{% endif %}<br><small>{{ p.github_repo }}</small></td>
-<td><small>{% for k in FEATURES %}{% if p.features.get(k) == false %}{{ FEATURES[k][0].split(' (')[0].split(',')[0] }}<br>{% endif %}{% endfor %}</small></td>
-<td><a class="btn small secondary" href="{{ url_for('fleet.pump', pid=p.id) }}">Open</a></td></tr>
-{% else %}<tr><td colspan="8" class="empty">No pumps yet. Press <b>Generate a new pump</b>.</td></tr>{% endfor %}
-</tbody></table></div></section>
+{% set c = ov.counts %}
+<div class="fh-kpis">
+<div class="fh-kpi" style="--k:var(--go)"><small>Online now</small><b>{{ c.online }}<span class="sub"> / {{ pumps|length }}</span></b><span class="sub">{{ c.idle }} quiet · {{ c.offline }} offline</span></div>
+<div class="fh-kpi" style="--k:var(--warn)"><small>Needs attention</small><b>{{ ov.attention|length }}</b><span class="sub">licences, offline, not launched</span></div>
+<div class="fh-kpi" style="--k:var(--brand)"><small>Monthly revenue</small><b>₹{{ '{:,.0f}'.format(ov.mrr) }}</b><span class="sub">₹{{ '{:,.0f}'.format(ov.arr) }} a year · active pumps</span></div>
+<div class="fh-kpi" style="--k:var(--c-transport)"><small>Fuel sold · 7 days</small><b>{{ '{:,.0f}'.format(ov.litres_7d) }} L</b><span class="sub">₹{{ '{:,.0f}'.format(ov.sales_7d) }} across all pumps</span></div>
+<div class="fh-kpi" style="--k:var(--brand-2)"><small>On newest code</small><b>{{ ov.latest }}<span class="sub"> / {{ pumps|length }}</span></b><span class="sub">{{ ov.behind }} behind · {{ pumps|rejectattr('auto_update')|list|length }} held</span></div>
+</div>
 
-{% if not fleet_console %}<section class="section"><details class="add" style="border-top:0"><summary>⚙ Features of this site ({{ station_name }})</summary>
-<form method="post" action="{{ url_for('fleet.self_features') }}" class="body">{{ hidden() }}
-<p class="hint" style="margin-top:0">Switch a feature off here to keep it only for client pumps. Client pumps are switched on/off on their own page.</p>
+<div class="fh-grid">
+<div>
+<form method="post" action="{{ url_for('fleet.bulk') }}" id="bulkform" class="fh-panel fh-view" data-confirm-bulk>{{ hidden() }}
+<header><h2>Pumps</h2>
+<div class="seg" role="group" aria-label="View"><button type="button" class="fh-chip" data-setview="cards" aria-pressed="true">▦ Cards</button> <button type="button" class="fh-chip" data-setview="table" aria-pressed="false">☰ Table</button></div></header>
+<div class="fh-tools"><input type="search" id="fq" placeholder="Search name, place, owner, licence…" aria-label="Search pumps">
+{% for k, label, n in [('all','All',pumps|length),('online','Online',c.online),('offline','Offline',c.offline + c.idle),('expiring','Expiring',ov.renewals|length),('held','Held',pumps|rejectattr('auto_update')|list|length),('suspended','Suspended',pumps|selectattr('status','equalto','suspended')|list|length)] %}
+<button type="button" class="fh-chip" data-filter="{{ k }}" aria-pressed="{{ 'true' if k == 'all' else 'false' }}">{{ label }}<span class="n">{{ n }}</span></button>{% endfor %}</div>
+
+<div data-view="cards"><div class="fh-cards">
+{% for p in pumps %}{% set r = ov.rows[p.id] %}
+<article class="fh-card" data-pump="{{ p.id }}" data-text="{{ (p.name ~ ' ' ~ p.place ~ ' ' ~ p.owner_name ~ ' ' ~ p.licence_key ~ ' ' ~ p.plan)|lower }}"
+ data-tags="{{ r.health }} {{ 'expiring' if r.left is not none and r.left <= 60 }} {{ 'held' if not p.auto_update }} {{ p.status }}">
+<div class="top"><input type="checkbox" name="ids" value="{{ p.id }}" aria-label="Select {{ p.name }}">
+<div style="flex:1;min-width:0"><h3><span class="fh-dot {{ r.health }}" title="{{ r.health }}"></span>{{ p.name }}</h3>
+<div class="meta">{{ p.place or '—' }}{% if p.owner_name %} · {{ p.owner_name }}{% endif %}{% if p.plan %} · {{ p.plan }}{% endif %}</div></div>
+{% if p.fee_monthly %}<span class="fh-tag">₹{{ '{:,.0f}'.format(p.fee_monthly) }}/mo</span>{% endif %}</div>
+<div class="fh-row">
+{% if p.status != 'active' %}<span class="fh-tag stop">suspended</span>{% elif r.left is not none and r.left < 0 %}<span class="fh-tag stop">licence ended</span>{% else %}<span class="fh-tag go">licence active</span>{% endif %}
+{% if r.update == 'latest' %}<span class="fh-tag go">newest code</span>{% elif r.update == 'behind' %}<span class="fh-tag warn">update pending</span>{% elif r.update == 'held' %}<span class="fh-tag info">updates held</span>{% endif %}
+{% if not r.launched and not p.existing %}<span class="fh-tag warn">not launched</span>{% endif %}
+<span class="fh-tag" data-ping>{% if r.ping.at %}{{ '✓' if r.ping.ok else '✗' }} {{ r.ping.ms }} ms{% else %}not pinged{% endif %}</span></div>
+{% if r.left is not none %}<div><div class="meta" style="display:flex;justify-content:space-between"><span>Licence</span><span>{{ p.valid_until.strftime('%d %b %Y') }} · {{ r.left }} days</span></div>
+<div class="fh-bar"><i class="{{ 'stop' if r.left < 15 else 'warn' if r.left <= 60 else '' }}" style="width:{{ [r.expiry_pct, 3]|max }}%"></i></div></div>{% endif %}
+<div class="fh-mini"><div><b>{{ '{:,.0f}'.format(r.stats.litres_7d or 0) }}</b>litres · 7d</div><div><b>{{ r.stats.closed_30d if r.stats.closed_30d is not none else '—' }}</b>closings · 30d</div>
+<div><b>{{ p.last_seen.strftime('%d %b %H:%M') if p.last_seen else '—' }}</b>last seen</div></div>
+<div class="fh-acts"><a class="btn small" href="{{ url_for('fleet.pump', pid=p.id) }}">Manage</a>
+{% if p.last_url %}<a class="btn small secondary" href="{{ p.last_url }}" target="_blank" rel="noopener">Open site ↗</a>{% endif %}
+{% if p.owner_phone %}<a class="btn small secondary" target="_blank" rel="noopener" href="https://wa.me/{{ ('91' ~ p.owner_phone) if p.owner_phone|length == 10 else p.owner_phone }}?text={{ ('Namaste ' ~ (p.owner_name or '') ~ ', ' ~ (('your ' ~ p.name ~ ' software licence ends on ' ~ p.valid_until.strftime('%d %b %Y') ~ '. Please renew to keep it running.') if r.left is not none and r.left <= 60 else ('this is BR LABS about your ' ~ p.name ~ ' software.')))|urlencode }}">WhatsApp</a>{% endif %}
+<button type="button" class="btn small secondary" data-pingone="{{ p.id }}">Ping</button></div>
+</article>
+{% endfor %}</div>
+{% if not pumps %}<div class="fh-empty">No pumps yet. <a href="{{ url_for('fleet.new') }}">Generate your first pump</a>.</div>{% endif %}
+<p class="fh-empty" id="fnone" hidden>No pump matches.</p></div>
+
+<div data-view="table"><div class="tablewrap"><table>
+<thead><tr><th></th><th>Pump</th><th>Status</th><th>Licence</th><th>Last seen</th><th>Code</th><th class="num">Litres 7d</th><th class="num">Fee</th><th></th></tr></thead><tbody>
+{% for p in pumps %}{% set r = ov.rows[p.id] %}
+<tr data-pump="{{ p.id }}" data-text="{{ (p.name ~ ' ' ~ p.place ~ ' ' ~ p.owner_name ~ ' ' ~ p.licence_key ~ ' ' ~ p.plan)|lower }}" data-tags="{{ r.health }} {{ 'expiring' if r.left is not none and r.left <= 60 }} {{ 'held' if not p.auto_update }} {{ p.status }}">
+<td><input type="checkbox" data-mirror="{{ p.id }}" aria-label="Select {{ p.name }}"></td>
+<td><b>{{ p.name }}</b><br><small>{{ p.place }}</small></td>
+<td><span class="fh-dot {{ r.health }}"></span>{{ r.health }} <small data-ping>{% if r.ping.at %}· {{ r.ping.ms }} ms{% endif %}</small></td>
+<td>{{ p.valid_until.strftime('%d %b %Y') if p.valid_until else '—' }}{% if r.left is not none and r.left <= 60 %} <span class="fh-tag {{ 'stop' if r.left < 0 else 'warn' }}">{{ r.left }} d</span>{% endif %}<br><small><code>{{ p.licence_key }}</code></small></td>
+<td>{{ p.last_seen.strftime('%d %b %H:%M') if p.last_seen else 'never' }}{% if r.stats.last_day %}<br><small>closing {{ r.stats.last_day }}</small>{% endif %}</td>
+<td><small>{{ p.last_version or '—' }}</small><br>{% if r.update == 'latest' %}<span class="fh-tag go">newest</span>{% elif r.update == 'behind' %}<span class="fh-tag warn">behind</span>{% elif r.update == 'held' %}<span class="fh-tag info">held</span>{% endif %}</td>
+<td class="num">{{ '{:,.0f}'.format(r.stats.litres_7d or 0) }}</td>
+<td class="num">{{ ('₹' ~ '{:,.0f}'.format(p.fee_monthly)) if p.fee_monthly else '—' }}</td>
+<td><a class="btn small secondary" href="{{ url_for('fleet.pump', pid=p.id) }}">Open</a></td></tr>{% endfor %}
+</tbody></table></div></div>
+
+<div class="fh-bulk" id="bulkbar" role="region" aria-label="Bulk actions"><b id="bulkn">0 selected</b>
+<select name="action" aria-label="Action">{% for k, v in [('extend','Extend licence by 1 year'),('activate','Activate'),('suspend','Suspend'),('hold','Hold updates'),('resume','Get every update')] %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+<button class="btn small">Apply</button><button type="button" class="btn small secondary" id="bulkclear">Clear</button></div>
+</form>
+
+<section class="fh-panel"><header><h2>🔁 Rollout</h2>{% if ov.sha_when %}<small>{{ ov.sha_when[:10] }}</small>{% endif %}</header><div class="pad fh-roll">
+{% set pct = ((ov.latest / pumps|length * 100)|round|int) if pumps else 0 %}
+<div class="fh-ring" style="--p:{{ pct }}"><span>{{ pct }}%</span></div>
+<div><b>{{ ov.latest }} of {{ pumps|length }} pumps run the newest code</b>{% if ov.sha %} (<code>{{ ov.sha }}</code>){% endif %}<br>
+<small>{{ ov.sha_msg or 'Newest commit on ' ~ repo }}</small><br>
+<small>Pumps pick up a new version within minutes of a push; their version here refreshes when they check in (every 6 h) — press “Check all pumps now” to see it at once.</small></div>
+<form method="post" action="{{ url_for('fleet.push_now') }}" data-confirm="Copy the current code to every pump with automatic updates now?">{{ hidden() }}<button class="btn small secondary">⬆ Push update now</button></form>
+</div></section>
+</div>
+
+<aside>
+<section class="fh-panel"><header><h2>⚠ Needs attention</h2><span class="fh-tag {{ 'warn' if ov.attention else 'go' }}">{{ ov.attention|length or 'all good' }}</span></header>
+{% if ov.attention %}<ul class="fh-list">{% for pid, kind, text, act in ov.attention[:10] %}<li><span class="fh-dot {{ 'offline' if kind == 'stop' else 'idle' if kind == 'warn' else '' }}"></span><span class="t">{{ text }}</span>
+<a class="btn small secondary" href="{{ url_for('fleet.pump', pid=pid) }}{{ '#licence' if act == 'Renew' else '#launch' if act == 'Launch' else '' }}">{{ act }}</a></li>{% endfor %}</ul>
+{% else %}<p class="fh-empty">Every pump is online, licensed and launched. 🎉</p>{% endif %}</section>
+
+<section class="fh-panel"><header><h2>📅 Renewals — next 60 days</h2></header>
+{% if ov.renewals %}<ul class="fh-list">{% for p, left in ov.renewals %}<li><span class="t"><b>{{ p.name }}</b><br><small>{{ p.valid_until.strftime('%d %b %Y') }} · in {{ left }} days</small></span>
+{% if p.fee_monthly %}<span class="fh-tag">₹{{ '{:,.0f}'.format(p.fee_monthly * 12) }}/yr</span>{% endif %}</li>{% endfor %}</ul>
+{% else %}<p class="fh-empty">No licence ends in the next 60 days.</p>{% endif %}</section>
+
+<section class="fh-panel"><header><h2>🕑 Activity</h2></header>
+{% if ov.feed %}<ul class="fh-list fh-feed">{% for a in ov.feed %}<li><time datetime="{{ a.at.isoformat() }}">{{ a.at.strftime('%d %b %H:%M') }}</time><span class="t">{{ a.summary.replace('Fleet: ', '') }}<br><small>{{ a.username }}</small></span></li>{% endfor %}</ul>
+{% else %}<p class="fh-empty">Nothing yet.</p>{% endif %}</section>
+
+<section class="fh-panel"><details><summary class="pad" style="cursor:pointer">🔧 GitHub update setup (one time)</summary><div class="pad" style="padding-top:0">
+<ol style="line-height:1.8;margin:0;padding-left:18px;font-size:14px">
+<li>GitHub token (classic) with <b>repo</b> + <b>workflow</b>.</li>
+<li><b>{{ repo }}</b> → Settings → Secrets and variables → Actions: <code>FLEET_PAT</code> = that token, <code>FLEET_API_TOKEN</code> = <code>{{ token }}</code>; variable <code>FLEET_MASTER_URL</code> = <code>{{ master_url }}</code>.</li>
+<li>Each pump's repository: add the FleetPump GitHub account as collaborator (Write).</li></ol></div></details></section>
+{% if not fleet_console %}<section class="fh-panel"><details><summary class="pad" style="cursor:pointer">⚙ Features of this site ({{ station_name }})</summary>
+<form method="post" action="{{ url_for('fleet.self_features') }}" class="pad">{{ hidden() }}
 {% for k, v in FEATURES.items() %}<label style="display:block;margin:4px 0"><input type="checkbox" name="f_{{ k }}" value="1" {{ 'checked' if mine.get(k, true) }}> {{ v[0] }}</label>{% endfor %}
 <button class="btn small" style="margin-top:8px">Save</button></form></details></section>{% endif %}
+</aside>
+</div>
 
-<section class="section"><details class="add" style="border-top:0"><summary>🔁 How updates reach the pumps (one-time GitHub setup)</summary><div class="body">
-<ol style="line-height:1.9;margin:0;padding-left:20px">
-<li>On GitHub, create a token: Settings → Developer settings → Personal access tokens → <b>Tokens (classic)</b> with scopes <b>repo</b> and <b>workflow</b>, no expiry (or a long one). It works for every pump repository where you are a collaborator.</li>
-<li>In <b>{{ repo }}</b> → Settings → Secrets and variables → Actions, add:
-<br><code>FLEET_PAT</code> = that token
-<br><code>FLEET_API_TOKEN</code> = <code>{{ token }}</code>
-<br>and under <b>Variables</b>: <code>FLEET_MASTER_URL</code> = <code>{{ master_url }}</code></li>
-<li>Done. Every push to <b>main</b> copies the code to each active pump with automatic updates; each pump's Vercel deploys it by itself.</li></ol>
-<p class="hint">Change for every pump: just change the code. Only for some pumps: the new feature is switched on only on their page (and off for this site above). Hold one pump on its current version: untick “Get every update” on its page.</p></div></details></section>
+<div class="fh-pal" id="pal" role="dialog" aria-modal="true" aria-label="Jump to"><div class="box"><input id="palq" placeholder="Jump to a pump or action…" autocomplete="off"><ul id="pallist"></ul></div></div>
+</div>
+
+<script>
+(function(){
+  var csrf = document.querySelector('input[name=_csrf]') ? document.querySelector('input[name=_csrf]').value : "";
+  var store = {get:function(k){try{return localStorage.getItem(k)}catch(e){return null}}, set:function(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+  var form = document.getElementById("bulkform");
+  // view toggle
+  function setView(v){ form.classList.toggle("table", v==="table"); document.querySelectorAll("[data-setview]").forEach(function(b){b.setAttribute("aria-pressed", b.dataset.setview===v)}); store.set("fh-view", v); }
+  document.querySelectorAll("[data-setview]").forEach(function(b){ b.onclick=function(){setView(b.dataset.setview)} });
+  setView(store.get("fh-view") || "cards");
+  // search + filters
+  var q = document.getElementById("fq"), filt = "all";
+  function apply(){
+    var t = (q.value||"").toLowerCase().trim(), shown = 0;
+    document.querySelectorAll("[data-pump][data-text]").forEach(function(el){
+      var tags = el.dataset.tags.split(/\s+/), ok = (!t || el.dataset.text.indexOf(t) >= 0) &&
+        (filt==="all" || tags.indexOf(filt)>=0 || (filt==="offline" && tags.indexOf("idle")>=0));
+      el.hidden = !ok; if (ok && el.tagName==="ARTICLE") shown++;
+    });
+    var none = document.getElementById("fnone"); if (none) none.hidden = shown>0 || !document.querySelector("article[data-pump]");
+  }
+  q.addEventListener("input", apply);
+  document.querySelectorAll("[data-filter]").forEach(function(b){ b.onclick=function(){ filt=b.dataset.filter; document.querySelectorAll("[data-filter]").forEach(function(x){x.setAttribute("aria-pressed", x===b)}); apply(); } });
+  // bulk selection (table checkboxes mirror the card ones)
+  var bar = document.getElementById("bulkbar"), n = document.getElementById("bulkn");
+  function count(){ var k = form.querySelectorAll("input[name=ids]:checked").length; bar.classList.toggle("on", k>0); n.textContent = k + " selected"; }
+  form.addEventListener("change", function(e){
+    if (e.target.dataset.mirror){ var c = form.querySelector('input[name=ids][value="'+e.target.dataset.mirror+'"]'); if (c) c.checked = e.target.checked; }
+    if (e.target.name==="ids"){ var m = form.querySelector('[data-mirror="'+e.target.value+'"]'); if (m) m.checked = e.target.checked; }
+    count();
+  });
+  document.getElementById("bulkclear").onclick=function(){ form.querySelectorAll("input[type=checkbox]").forEach(function(c){c.checked=false}); count(); };
+  form.addEventListener("submit", function(e){ var a = form.querySelector("select[name=action]"); if (!confirm(a.options[a.selectedIndex].text + " for " + form.querySelectorAll("input[name=ids]:checked").length + " pump(s)?")) e.preventDefault(); });
+  // live ping
+  function ping(ids, btn){
+    if (btn){ btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = "Checking…"; }
+    return fetch("{{ url_for('fleet.ping') }}", {method:"POST", headers:{"Content-Type":"application/json","X-CSRF-Token":csrf}, body:JSON.stringify({ids:ids||[]})})
+      .then(function(r){return r.json()}).then(function(j){
+        Object.keys(j.results||{}).forEach(function(id){ var r = j.results[id];
+          document.querySelectorAll('[data-pump="'+id+'"] [data-ping]').forEach(function(el){ el.textContent = (r.ok ? "✓ " : "✗ ") + r.ms + " ms"; el.className = el.className.replace(/\bgo\b|\bstop\b/g,"") + (el.classList.contains("fh-tag") ? (r.ok ? " go" : " stop") : ""); el.title = r.ok ? ("version " + r.version) : (r.error || ("HTTP " + r.code)); });
+        });
+        if (!Object.keys(j.results||{}).length && btn) btn.textContent = "No launched pumps";
+      }).catch(function(){}).finally(function(){ if (btn){ setTimeout(function(){ btn.disabled=false; btn.textContent = btn.dataset.t; }, 600);} });
+  }
+  document.getElementById("pingall").onclick = function(){ ping([], this) };
+  document.querySelectorAll("[data-pingone]").forEach(function(b){ b.onclick=function(){ ping([+b.dataset.pingone], b) } });
+  // command palette
+  var pal = document.getElementById("pal"), pq = document.getElementById("palq"), pl = document.getElementById("pallist"), sel = 0;
+  var items = [{t:"Generate a pump", h:"{{ url_for('fleet.new') }}", s:"action"}, {t:"Users", h:"{{ url_for('auth.users') }}", s:"page"},
+    {% for p in pumps %}{t:{{ p.name|tojson }}, h:"{{ url_for('fleet.pump', pid=p.id) }}", s:{{ (p.place or 'pump')|tojson }}},{t:{{ (p.name ~ ' — keys')|tojson }}, h:"{{ url_for('fleet.pump', pid=p.id) }}#keys", s:"keys"},{% if p.last_url %}{t:{{ (p.name ~ ' — open site')|tojson }}, h:{{ p.last_url|tojson }}, s:"site", x:1},{% endif %}{% endfor %}];
+  function draw(){ var t = pq.value.toLowerCase(); var f = items.filter(function(i){return i.t.toLowerCase().indexOf(t)>=0}).slice(0,12); sel = Math.min(sel, Math.max(f.length-1,0));
+    pl.innerHTML = ""; f.forEach(function(i,k){ var li=document.createElement("li"), a=document.createElement("a"); a.href=i.h; if(i.x){a.target="_blank";a.rel="noopener"} a.textContent=i.t; var s=document.createElement("small"); s.textContent=i.s; a.appendChild(s); if(k===sel) a.className="sel"; li.appendChild(a); pl.appendChild(li); }); }
+  function open(){ pal.classList.add("on"); pq.value=""; sel=0; draw(); pq.focus(); }
+  function close(){ pal.classList.remove("on"); }
+  document.addEventListener("keydown", function(e){
+    if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="k"){ e.preventDefault(); pal.classList.contains("on") ? close() : open(); }
+    else if (e.key==="/" && document.activeElement.tagName!=="INPUT" && document.activeElement.tagName!=="TEXTAREA"){ e.preventDefault(); q.focus(); }
+    else if (pal.classList.contains("on")){
+      if (e.key==="Escape") close();
+      else if (e.key==="ArrowDown"){ sel++; draw(); e.preventDefault(); } else if (e.key==="ArrowUp"){ sel=Math.max(0,sel-1); draw(); e.preventDefault(); }
+      else if (e.key==="Enter"){ var a = pl.querySelector("a.sel"); if (a) a.click(); }
+    }
+  });
+  pq.addEventListener("input", function(){ sel=0; draw(); });
+  pal.addEventListener("click", function(e){ if (e.target===pal) close(); });
+})();
+</script>
 {% endblock %}
