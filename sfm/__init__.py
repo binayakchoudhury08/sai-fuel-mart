@@ -316,6 +316,10 @@ def create_app():
 
     @app.errorhandler(500)
     def ise(e):
+        orig = getattr(e, "original_exception", None)
+        if isinstance(orig, RuntimeError) and str(orig).startswith("SETUP:"):
+            return render_template("error.html", code=500, title="Setup needed",
+                                   message=str(orig)[7:]), 500
         return render_template("error.html", code=500, title="Something went wrong",
                                message="The change was not saved. Try again; if it repeats, "
                                        "note what you were doing and tell the owner."), 500
@@ -345,6 +349,8 @@ def create_app():
             db.one("SELECT 1 AS ok")
             return {"ok": True, "version": VERSION}
         except Exception as e:
-            return {"ok": False, "error": str(e)[:200]}, 503
+            need = ["DATABASE_URL", "SECRET_KEY"] + (["FLEET_SYNC_TOKEN", "GITHUB_TOKEN", "GITHUB_REPO"]
+                                                     if os.environ.get("FLEET_CONSOLE") else [])
+            return {"ok": False, "error": str(e)[:300], "settings": {n: bool(os.environ.get(n)) for n in need}}, 503
 
     return app

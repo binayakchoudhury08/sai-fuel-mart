@@ -15,7 +15,13 @@ _pool_lock = threading.Lock()
 def _dsn():
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url:
-        raise RuntimeError("DATABASE_URL is not set. Add it in Render → Environment.")
+        raise RuntimeError("SETUP: DATABASE_URL is not set. Vercel → this project → Settings → Environment Variables "
+                           "→ add DATABASE_URL (tick Production) → Deployments → ⋯ → Redeploy.")
+    if "[YOUR" in url.upper():
+        raise RuntimeError("SETUP: DATABASE_URL still has the [YOUR-PASSWORD] part from Supabase. Put the real database "
+                           "password there (without the [ ] brackets), save, then Redeploy.")
+    if not url.startswith(("postgres://", "postgresql://")):
+        raise RuntimeError("SETUP: DATABASE_URL must start with postgresql:// — copy it again from Supabase → Connect.")
     return url
 
 
