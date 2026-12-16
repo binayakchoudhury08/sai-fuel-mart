@@ -881,8 +881,12 @@ def handle(cur, phone, user, msg):
         if low in ("ledger", "ledger pdf", "tally ledger", "tally ledger pdf"):
             save_state(cur, phone, {"mode": "tally_ledger_party"}, touch=True)
             return "Which ledger party name? (e.g. OSL, SVT, R.K.)"
+        dm = re.fullmatch(r"(?:tally\s+)?ledger\s+((?:till|until)\s+.+|\d{1,2}(?:st|nd|rd|th)?\s*[./-]?\s*(?:\d{1,2}|[a-z]{3,9})(?:\s*[./-]?\s*\d{2,4})?)(?:\s+pdf)?", low)
+        if dm:                                       # "tally ledger 15 dec" — a date but no party: ask for it
+            save_state(cur, phone, {"mode": "tally_ledger_party", "when": dm.group(1)}, touch=True)
+            return f"Which ledger party for *{dm.group(1)}*? (e.g. OSL, SVT, R.K.)"
         if state.get("mode") == "tally_ledger_party" and not re.match(r"^(tally|check|menu|stop|cancel)\b", low):
-            low = "tally ledger " + low + " this month pdf"
+            low = "tally ledger " + low + " " + (state.get("when") or "this month") + " pdf"
         alias = re.fullmatch(r"(.+?)\s+ledger(?:\s+((?:till|until)\s+.+?))?(?:\s+pdf)?", low)
         if alias and not low.startswith(("tally ", "excel ", "add ")):
             low = f"tally ledger {alias[1]} {alias[2] or 'this month'} pdf"

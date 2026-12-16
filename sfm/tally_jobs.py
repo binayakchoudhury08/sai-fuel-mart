@@ -28,6 +28,15 @@ def start_github(job_id):
     r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/tally-agent.yml/dispatches", timeout=15,
                       headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
                       json={"ref": os.environ.get("GITHUB_REF", "main"), "inputs": {"job_id": str(job_id)}})
+    if r.status_code in (401, 403):
+        raise UserError("GitHub did not accept the token (it was deleted or has expired), so the Tally robot "
+                        "could not start.\nFix: GitHub → Settings → Developer settings → Tokens (classic) → Generate new "
+                        "token → scopes *repo* + *workflow*, no expiry → copy it → Vercel → this site → Settings → "
+                        "Environment Variables → GITHUB_TOKEN = the new token → Deployments → Redeploy. Then send the "
+                        "command again.")
+    if r.status_code == 404:
+        raise UserError(f"GitHub cannot find the Tally robot in “{repo}”. Check GITHUB_REPO in Vercel "
+                        "(owner/repo) and that the token can see that repository.")
     if r.status_code >= 300:
         raise UserError(f"GitHub did not start the job ({r.status_code}): {r.text[:160]}")
 
@@ -131,7 +140,7 @@ def _handle_one(cur, phone, low, text):
         return (f"🖥 Tally live session #{jid}: I will open Tally, then send a screenshot and ask what to do — step by step.\n"
                 "🔐 Send your *secure PIN* now (it is never stored).")
     m = re.match(r"^tally\s+import\s+(.+?)(?:\s+(?:to|-)\s+(.+))?$", low)
-    ml = re.match(r"^tally\s+ledger\s+(.+?)\s+((?:till|until)\s+.+|this month|last month|month|[a-z]+(?:\s+\d{4})?|\d{1,2}[./-]\d{1,2}.*)$", low)
+    ml = re.match(r"^tally\s+ledger\s+(.+?)\s+((?:till|until)\s+.+|this month|last month|month|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}(?:\s+\d{2,4})?|[a-z]+(?:\s+\d{4})?|\d{1,2}[./-]\d{1,2}.*)$", low)
     if not (m or ml or mc):
         return None
     # Serialize job creation across owners: one shared Tally desktop, no queued PIN expiry.
