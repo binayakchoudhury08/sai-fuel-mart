@@ -79,7 +79,7 @@ body.dark .fp-nav{background:#0B1328}
 <div><label>Status</label><select name="status"><option value="active">Active</option><option value="suspended" {{ 'selected' if p and p.status == 'suspended' }}>Suspended — the pump shows a lock screen</option></select></div>
 <div><label>Valid until</label><input type="date" name="valid_until" value="{{ (p.valid_until.isoformat() if p.valid_until else '') if p else default_until.isoformat() }}"></div>
 <div><label>Pump's website address</label><input name="site" value="{{ p.last_url if p else '' }}" placeholder="e.g. ram-fuels.vercel.app — after its first deploy"></div>
-<div><label>Pump's GitHub repository</label><input name="github_repo" value="{{ p.github_repo if p else '' }}" placeholder="empty = {{ repo }} (shared by every pump)"></div>
+<div><label>Pump's GitHub repository</label><input name="github_repo" value="{{ p.github_repo if p else '' }}" placeholder="pump's own, e.g. ramfuels/ramfuels-pump"></div>
 <div><label>Message on the lock screen</label><input name="message" value="{{ p.message if p else '' }}" placeholder="e.g. Please pay the yearly fee to restart"></div>
 </div>
 <label class="fp-sw"><input type="checkbox" name="auto_update" value="1" {{ 'checked' if not p or p.auto_update }}><span><b>Get every update automatically</b><small>Untick to keep this pump on the version it runs now (every other pump still updates). Tick again → it gets the newest version at once.</small></span></label>
@@ -96,7 +96,7 @@ body.dark .fp-nav{background:#0B1328}
 {# ======================= the launch wizard ======================= #}
 <section class="section" id="gmail"><header><h2><span class="num-badge">1</span> Gmail for {{ p.name }}</h2>
 <span class="fp-chip {{ 'ok' if p.gmail_done else 'warn' }}">{{ 'done' if p.gmail_done else 'to do' }}</span></header><div class="body">
-<p class="hint" style="margin-top:0">Use this Gmail for the pump's Supabase (and its own Vercel, if it gets one). Google only lets a person create Gmail accounts (phone check), so create it yourself with the details below, then tick “created”.</p>
+<p class="hint" style="margin-top:0">Use this one Gmail for everything of the pump: its GitHub (username {{ p.name|lower|replace(' ','') }}, empty repository {{ p.name|lower|replace(' ','') }}-pump), its Vercel (sign up with that GitHub) and its Supabase. Google only lets a person create Gmail accounts (phone check), so create it yourself with the details below, then tick “created”.</p>
 <form method="post" action="{{ url_for('fleet.gmail_save', pid=p.id) }}">{{ hidden() }}<div class="fields">
 <div><label>Gmail address</label><input name="gmail" value="{{ p.gmail }}" list="gmail-ideas" autocomplete="off">
 <datalist id="gmail-ideas">{% for x in gmail_ideas %}<option value="{{ x }}">{% endfor %}</datalist>
@@ -126,8 +126,10 @@ body.dark .fp-nav{background:#0B1328}
 
 <section class="section" id="launch"><header><h2><span class="num-badge">3</span> Launch — Vercel, deploy, live</h2>
 {% if p.last_url %}<a class="btn small" href="{{ p.last_url }}" target="_blank" rel="noopener">Open {{ p.last_url.replace('https://','') }} ↗</a>{% endif %}</header><div class="body">
-{% if not vercel_ready and not keys.get('VERCEL_TOKEN') %}<div class="flash error">No Vercel token yet: add <code>VERCEL_TOKEN</code> (and <code>VERCEL_TEAM_ID</code> for BR LABS) in FleetPump's Vercel settings, or paste the pump's own VERCEL_TOKEN in Keys.</div>{% endif %}
-{% set steps = [('vercel','Create its Vercel project with every key','project ' ~ p.name|lower|replace(' ','') ~ ' — runs from ' ~ (p.github_repo or repo) ~ ' (one repository for every pump)'), ('deploy','Deploy','Vercel builds it — 1–3 minutes'), ('live','Check it is live','gives the web address')] %}
+{% if not keys.get('VERCEL_TOKEN') and (own or not vercel_ready) %}<div class="flash error">No Vercel token yet: paste the pump's own <code>VERCEL_TOKEN</code> in Keys (its Vercel account → Account Settings → Tokens).</div>{% endif %}
+{% set own = p.github_repo and p.github_repo != repo %}
+{% if own %}{% set steps = [('repo','Check the pump\'s GitHub repository', p.github_repo ~ ' — FleetPump must be a collaborator (Write)'), ('code','Copy the latest system into it','GitHub Actions, about 1 minute'), ('vercel','Create the Vercel project in the pump\'s own Vercel','uses the pump\'s VERCEL_TOKEN, linked to ' ~ p.github_repo), ('deploy','Deploy','Vercel builds it — 1–3 minutes'), ('live','Check it is live','gives the web address')] %}
+{% else %}{% set steps = [('vercel','Create its Vercel project with every key','project ' ~ p.name|lower|replace(' ','') ~ ' — runs from ' ~ repo ~ '. Tip: write the pump\'s own repository in Details to use its own GitHub'), ('deploy','Deploy','Vercel builds it — 1–3 minutes'), ('live','Check it is live','gives the web address')] %}{% endif %}
 <ol class="fp-launch" id="launchlist">{% for k, title, sub in steps %}<li data-step="{{ k }}" class="{{ 'done' if L.get(k) == 'done' else '' }}"><span class="dot" aria-hidden="true">{{ '✅' if L.get(k) == 'done' else '⬜' }}</span><span><b>{{ title }}</b><small>{{ sub }}</small><small class="msg" role="status"></small></span>
 <button type="button" class="btn small secondary" data-run="{{ k }}">{{ 'Again' if L.get(k) == 'done' else 'Run' }}</button></li>{% endfor %}</ol>
 <p class="btnrow"><button type="button" class="btn" id="launchall">🚀 Launch {{ p.name }} (all steps)</button><span class="hint">Keep this page open — it takes 3–5 minutes.</span></p>
@@ -171,7 +173,7 @@ body.dark .fp-nav{background:#0B1328}
   list.querySelectorAll("[data-run]").forEach(function(b){b.addEventListener("click",function(){run(b.dataset.run,b.textContent.trim()==="Again")})});
   var all=document.getElementById("launchall");
   all.addEventListener("click",async function(){ all.disabled=true;
-    for (const k of ["vercel","deploy","live"]) { if(li(k).classList.contains("done") && k!=="deploy" && k!=="live") continue; var ok=await run(k,false); if(!ok){all.disabled=false;return} }
+    for (const k of Array.from(list.querySelectorAll("li[data-step]")).map(function(x){return x.dataset.step})) { if(li(k).classList.contains("done") && k!=="deploy" && k!=="live") continue; var ok=await run(k,false); if(!ok){all.disabled=false;return} }
     all.disabled=false; location.reload() });
 })();
 </script>

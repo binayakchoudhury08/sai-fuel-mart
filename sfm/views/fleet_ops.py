@@ -47,7 +47,8 @@ def pump_env(p, kit, keys, master):
            "LICENCE_SERVER": master, "CRON_SECRET": kit.get("cron"), "WA_VERIFY_TOKEN": kit.get("verify"),
            "TANK_SYNC_SECRET": kit.get("tank"), "WA_OWNERS": p["wa_owners"] or None,
            "GITHUB_REPO": p["github_repo"] or launch.main_repo(),
-           "GITHUB_TOKEN": keys.get("GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or None}
+           # a pump on its OWN GitHub/Vercel never gets BR LABS' token (the owner can read their own Vercel)
+           "GITHUB_TOKEN": keys.get("GITHUB_TOKEN") or (None if own_repo(p) else os.environ.get("GITHUB_TOKEN")) or None}
     if (p["github_repo"] or launch.main_repo()) == launch.main_repo():    # shared robot: per-pump key
         slug = launch.slug(p["name"])
         env.update(FLEET_PUMP=slug, TALLY_ROBOT_KEY=launch.robot_key(slug) or None)
@@ -206,7 +207,12 @@ def apply_hold(cur, p, hold):
 
 
 # ------------------------------------------------------------------ launch steps (called one by one by the page)
-STEPS = ("vercel", "deploy", "live")
+STEPS = ("repo", "code", "vercel", "deploy", "live")
+
+
+def own_repo(p):
+    """The pump has its own repository (in its own GitHub) — not the shared main one."""
+    return bool(p["github_repo"]) and p["github_repo"] != launch.main_repo()
 
 
 @bp.route("/fleet/<int:pid>/launch/<step>", methods=["POST"])
@@ -223,7 +229,28 @@ def launch_step(pid, step):
             L = p["launch"] or {}
             name = launch.slug(p["name"])
             repo = p["github_repo"] or launch.main_repo()
+            if step in ("repo", "code") and not own_repo(p):
+                _set_launch(cur, pid, **{step: "done"})
+                return jsonify(ok=True, done=True, msg="Not needed — runs from the main repository.")
+            if step == "repo":
+                ok, msg = launch.repo_access(repo)
+                if ok:
+                    _set_launch(cur, pid, repo="done")
+                return jsonify(ok=ok, done=ok, msg=msg)
+            if step == "code":
+                if launch.code_arrived(repo):
+                    _set_launch(cur, pid, code="done")
+                    return jsonify(ok=True, done=True, msg=f"The system is in {repo}.")
+                if not L.get("code_sent_at") or time.time() - float(L["code_sent_at"]) > 300:
+                    launch.send_code(repo)
+                    _set_launch(cur, pid, code_sent_at=time.time())
+                return jsonify(ok=True, done=False, wait=15, msg="Copying the code into the pump's GitHub (about 1 minute)…")
+            if own_repo(p) and step != "live" and L.get("code") != "done":
+                return jsonify(ok=False, msg="Steps 1 and 2 first: the pump's GitHub repository and the code.")
             if step == "vercel":
+                if own_repo(p) and not keys.get("VERCEL_TOKEN"):
+                    return jsonify(ok=False, msg="Paste the pump's OWN VERCEL_TOKEN in Keys (from the pump's Vercel "
+                                   "account → Account Settings → Tokens) so the project is made in its account.")
                 if not keys.get("DATABASE_URL"):
                     return jsonify(ok=False, msg="Paste DATABASE_URL in Keys first (the pump's Supabase).")
                 if not p["github_repo"]:
@@ -236,7 +263,7 @@ def launch_step(pid, step):
                 return jsonify(ok=True, done=True, msg=f"Vercel project “{name}” made from {repo} with every setting "
                                f"({'updates with every push' if mode == 'git' else 'deployed from GitHub Actions'}).")
             if not p["vercel_project"]:
-                return jsonify(ok=False, msg="Step 1 first: the Vercel project.")
+                return jsonify(ok=False, msg="Make the Vercel project first.")
             if step == "deploy":
                 if not L.get("deploy_at") or time.time() - float(L["deploy_at"]) > 600 or request.args.get("again"):
                     launch.deploy(p["vercel_project"], name, repo, L.get("mode", "git"), keys, sha=L.get("pinned"))

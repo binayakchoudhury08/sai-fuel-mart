@@ -345,9 +345,17 @@ def _kit(p, master, kit=None):
         ]
     else:
         steps = [
-            {"key": "github", "title": "Code — nothing to create", "lines": [
-                f"Every pump runs from the one FleetPump repository ({_repo()}). No new GitHub repository per pump.",
-                "Leave “Pump's GitHub repository” empty (or write " + _repo() + ") — updates come from it automatically."]},
+            {"key": "github", "title": "GitHub — the pump's own account and repository", "lines": [
+                f"github.com → Sign up with the pump's Gmail → username e.g. {_launch.slug(p['name'])}.",
+                f"New repository → name {_launch.slug(p['name'], '-')}-pump → Private → do NOT add a README → Create.",
+                "Settings → Collaborators → Add people → the FleetPump GitHub account → Write (FleetPump accepts it itself).",
+                "Write it on this page under “Pump's GitHub repository” (e.g. "
+                f"{_launch.slug(p['name'])}/{_launch.slug(p['name'], '-')}-pump) → Save.",
+                "Launch → steps 1–2 check access and copy the whole system into it."]},
+            {"key": "vercelacc", "title": "Vercel — the pump's own account", "lines": [
+                "vercel.com → Sign up → Continue with GitHub (the pump's GitHub) → Hobby or Pro.",
+                "Account Settings → Tokens → Create (no expiry) → paste it in this pump's Keys as VERCEL_TOKEN.",
+                "Launch → step 3 makes the project in the pump's Vercel with every setting, linked to its repository."]},
             {"key": "supabase", "title": "Supabase — the pump's database", "lines": [
                 "supabase.com → New project → name it after the pump, region South Asia (Mumbai).",
                 "Database password: letters and numbers only (no @ # / ? : %). Keep it.",
@@ -405,9 +413,11 @@ def _kit(p, master, kit=None):
         if on("tally"):
             steps.append({"key": "tally", "title": "Tally robot (optional)", "lines": [
                 "Tally Excel page → upload the pump's own Tally workbook.",
-                "Paste the pump's TALLY_EMAIL and TALLY_PASSWORD in its keys. Nothing to add in GitHub: the one robot in "
-                f"{_repo()} serves every pump, each with its own key (FLEET_PUMP + TALLY_ROBOT_KEY below).",
-                "Vercel: GITHUB_TOKEN, GITHUB_REPO, FLEET_PUMP, TALLY_ROBOT_KEY (below) → Redeploy."]})
+                *(["Paste the pump's TALLY_EMAIL and TALLY_PASSWORD in its keys. Nothing to add in GitHub: the one robot in "
+                   f"{_repo()} serves it (FLEET_PUMP + TALLY_ROBOT_KEY below)."]
+                  if (p.get("github_repo") or _repo()) == _repo() else
+                  ["Pump's repository → Settings → Secrets and variables → Actions → add the 4 robot secrets below."]),
+                "Vercel: GITHUB_TOKEN and GITHUB_REPO (below) → Redeploy."]})
     env_text = "\n".join(f"{it['name']}={it['value'] or ''}" for g in groups if g["needed"] for it in g["items"]
                          if it["need"] != "optional" or it["value"])
     return {"steps": steps, "groups": groups, "robot": robot if (not p.get("existing") and on("tally") and (p.get("github_repo") or _repo()) != _repo()) else [],

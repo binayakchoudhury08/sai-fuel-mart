@@ -284,8 +284,8 @@ ENV_GROUPS = [
         ("TANK_SYNC_SECRET", "optional", "gen:tank", "Lets the tank gauge page send readings.", "Generated for this pump."),
     ]},
     {"key": "tally", "title": "Tally robot (Tally Cloud via GitHub Actions)", "feature": ("tally",), "items": [
-        ("GITHUB_TOKEN", "feature", None, "Starts the Tally robot (FleetPump's token is used when empty).",
-         "GitHub → Settings → Developer settings → Tokens (classic), scopes repo + workflow."),
+        ("GITHUB_TOKEN", "feature", None, "Starts the Tally robot. Pump with its own GitHub: a token from THAT account.",
+         "Pump's GitHub → Settings → Developer settings → Tokens (classic), scopes repo + workflow, no expiry."),
         ("GITHUB_REPO", "feature", "robot:repo", "The FleetPump repository the robot lives in (shared by every pump).", "owner/repo"),
         ("FLEET_PUMP", "feature", "robot:pump", "This pump's short name for the shared robot.", "Made from the pump name."),
         ("TALLY_ROBOT_KEY", "feature", "robot:key", "This pump's own robot key (worked out from FLEET_SYNC_TOKEN).", "Generated."),

@@ -83,6 +83,32 @@ def send_code(target):
         raise UserError(f"GitHub did not start the copy ({r.status_code}): {r.text[:160]}")
 
 
+def me():
+    r = gh("GET", "/user")
+    return r.json().get("login", "") if r.status_code == 200 else ""
+
+
+def repo_access(repo):
+    """The pump's repository lives in the pump's OWN GitHub (made with its Gmail); FleetPump's token user must be a
+    collaborator with Write. Accepts a waiting invitation by itself. → (ok, message)"""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo or ""):
+        return False, "Write the pump's repository as owner/name, e.g. ramfuels/ramfuels-pump."
+    for _ in range(2):
+        r = gh("GET", f"/repos/{repo}")
+        if r.status_code == 200 and (r.json().get("permissions") or {}).get("push"):
+            return True, f"{repo} — FleetPump can send updates to it."
+        inv = gh("GET", "/user/repository_invitations")
+        mine = [i for i in (inv.json() if inv.status_code == 200 else [])
+                if (i.get("repository") or {}).get("full_name", "").lower() == repo.lower()]
+        if not mine:
+            break
+        for i in mine:
+            gh("PATCH", f"/user/repository_invitations/{i['id']}")   # accept the collaborator invitation
+    who = me() or "the FleetPump GitHub account"
+    return False, (f"FleetPump cannot write to {repo} yet. In the pump's GitHub: open {repo} → Settings → "
+                   f"Collaborators → Add people → {who} → Write. Then press Run again (FleetPump accepts it itself).")
+
+
 def code_arrived(repo):
     return gh("GET", f"/repos/{repo}/branches/main").status_code == 200
 

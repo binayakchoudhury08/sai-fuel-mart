@@ -34,9 +34,19 @@ Each pump = its own **Vercel project** (made from the same repository) + its own
    secrets `FLEET_PAT` (the same GitHub token) and `FLEET_API_TOKEN` (= `FLEET_SYNC_TOKEN`), variable
    `FLEET_MASTER_URL` (the console's address, e.g. `https://fleetpump.vercel.app`).
 
-## 2. New pump (about 5 minutes)
-Console → Generate a pump → **1 Gmail** → **2 Keys** (paste DATABASE_URL, AI keys, WhatsApp, Tally login …) →
-**3 Launch** (Vercel project from fleetPumpMain with every setting → deploy → live) → **4 Owner & kit**.
+## 2. New pump — on the pump's OWN Gmail, GitHub and Vercel (recommended, fully transparent)
+1. Console → Generate a pump → **1 Gmail**: make the suggested Gmail (e.g. ramfuels@gmail.com).
+2. With that Gmail: **GitHub** account (e.g. `ramfuels`) → new EMPTY private repository `ramfuels-pump` →
+   Settings → Collaborators → add the FleetPump GitHub account (Write).
+3. **Vercel** account → Continue with GitHub (the pump's GitHub) → Account Settings → Tokens → Create.
+4. Console → pump page → Details: repository `ramfuels/ramfuels-pump` → **2 Keys**: DATABASE_URL, the pump's own
+   VERCEL_TOKEN, its own GITHUB_TOKEN (for the Tally robot), AI / WhatsApp / Tally keys.
+5. **3 Launch**: checks access (accepts the invitation itself) → copies the system into the pump's repository →
+   makes the Vercel project in the pump's Vercel with every setting → deploy → live. **4 Owner & kit**.
+BR LABS' tokens never go into a pump's Vercel. Updates: every push to fleetPumpMain is copied to each pump's
+repository (fleet-sync), and its own Vercel deploys it. Untick *Get every update* to hold one pump.
+
+(Pumps can also run straight from fleetPumpMain on BR LABS' Vercel — leave the repository empty.)
 
 ## 3. Updates
 - Push to `main` → every pump updates by itself (Vercel builds each project).
