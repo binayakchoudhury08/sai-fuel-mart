@@ -1,6 +1,6 @@
-# Fleet: every push to main (or "Send update" / a pump's Launch in FleetPump) copies this code to each pump's own
-# GitHub repository. A pump whose Vercel is linked to its repository deploys by itself; a pump on its own Vercel
-# account (no GitHub link) is deployed here with the Vercel CLI.
+# Fleet: pumps whose Vercel project is linked to THIS repository update by themselves on every push (nothing to do
+# here). This workflow only (a) copies the code to old pumps that still have their own repository and (b) deploys,
+# with the Vercel CLI, pumps whose Vercel account cannot see GitHub (line starts with "-": no copy needed).
 # Runs ONLY where FLEET_MASTER_URL is set (the FleetPump repository) — in the pumps' copies it does nothing.
 name: fleet-sync
 on:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       repo:
-        description: "Only this pump repository (owner/repo) — empty = every pump with automatic updates"
+        description: "Only this pump (its own repository owner/repo, or its Vercel project id) — empty = every pump with automatic updates"
         required: false
         default: ""
 concurrency: { group: "fleet-sync-${{ github.event.inputs.repo || 'all' }}", cancel-in-progress: false }
@@ -36,8 +36,10 @@ jobs:
           fail=0
           while read -r repo project org tok64; do
             [ -z "$repo" ] && continue
-            echo "→ $repo"
-            if git push --force "https://fleet:${FLEET_PAT}@github.com/${repo}.git" HEAD:refs/heads/main 2>&1 | sed "s/${FLEET_PAT}/***/g"; then
+            echo "→ ${project:-$repo}"
+            if [ "$repo" = "-" ]; then
+              echo "  (runs from this repository — no copy needed)"
+            elif git push --force "https://fleet:${FLEET_PAT}@github.com/${repo}.git" HEAD:refs/heads/main 2>&1 | sed "s/${FLEET_PAT}/***/g"; then
               echo "  ✓ code copied"
             else
               echo "::warning::$repo could not be updated (is $GITHUB_REPOSITORY_OWNER a collaborator with Write access?)"; fail=1; continue

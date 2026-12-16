@@ -23,8 +23,29 @@ from datetime import date
 import requests
 from playwright.sync_api import sync_playwright
 
-SITE, SECRET, JOB = os.environ["SFM_SITE"].rstrip("/"), os.environ["SFM_SECRET"], int(os.environ["JOB_ID"].removesuffix(":retry-login"))
-H = {"x-cron-secret": SECRET}
+JOB = int(os.environ["JOB_ID"].removesuffix(":retry-login"))
+if os.environ.get("FLEET_PUMP"):
+    # FleetPump: one robot for every pump. Key = HMAC(FLEET_API_TOKEN, "tally:<pump>") — the pump has the same value
+    # as TALLY_ROBOT_KEY. The pump's Tally login is fetched from the pump itself (never printed).
+    import hashlib
+    import hmac
+    SITE = os.environ["PUMP_SITE"].rstrip("/")
+    if not SITE.startswith("https://"):
+        raise SystemExit("PUMP_SITE must be an https:// address")
+    _k = hmac.new(os.environ["FLEET_API_TOKEN"].encode(), f"tally:{os.environ['FLEET_PUMP']}".encode(), hashlib.sha256).hexdigest()
+    H = {"x-robot-key": _k}
+    print(f"::add-mask::{_k}", flush=True)
+    _r = requests.get(f"{SITE}/api/tally/job/{JOB}/login", headers=H, timeout=30)
+    _r.raise_for_status()
+    for _n, _v in (_r.json().get("login") or {}).items():
+        if _v:
+            print(f"::add-mask::{_v}", flush=True)
+            os.environ[_n] = _v
+    if not os.environ.get("TALLY_EMAIL") or not os.environ.get("TALLY_PASSWORD"):
+        raise SystemExit("This pump has no TALLY_EMAIL / TALLY_PASSWORD in its Vercel settings.")
+else:
+    SITE, SECRET = os.environ["SFM_SITE"].rstrip("/"), os.environ["SFM_SECRET"]
+    H = {"x-cron-secret": SECRET}
 LOGIN = "https://in.cloudaccess.tallysolutions.com/login"
 IMPORT_ROOT = r"D:\My_Applications\SFM_TALLY_IMPORT"
 MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]

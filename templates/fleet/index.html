@@ -18,7 +18,7 @@
 <td>{% if p.valid_until %}{{ p.valid_until.strftime('%d %b %Y') }}{% if left is not none and left < 0 %} <span class="badge stop">ended</span>{% elif left is not none and left <= 30 %} <span class="badge open">{{ left }} days</span>{% endif %}{% else %}—{% endif %}</td>
 <td>{{ p.last_seen.strftime('%d %b %H:%M') if p.last_seen else 'never' }}{% if p.last_stats and p.last_stats.last_day %}<br><small>last closing {{ p.last_stats.last_day }}</small>{% endif %}</td>
 <td><small>{{ p.last_version or '—' }}</small></td>
-<td>{% if not p.github_repo %}<span class="badge open">no repo yet</span>{% elif p.auto_update %}auto{% else %}<span class="badge">held</span>{% endif %}<br><small>{{ p.github_repo }}</small></td>
+<td>{% if not p.github_repo %}<span class="badge open">not launched</span>{% elif p.auto_update %}auto{% else %}<span class="badge">held</span>{% endif %}<br><small>{{ p.github_repo }}</small></td>
 <td><small>{% for k in FEATURES %}{% if p.features.get(k) == false %}{{ FEATURES[k][0].split(' (')[0].split(',')[0] }}<br>{% endif %}{% endfor %}</small></td>
 <td><a class="btn small secondary" href="{{ url_for('fleet.pump', pid=p.id) }}">Open</a></td></tr>
 {% else %}<tr><td colspan="8" class="empty">No pumps yet. Press <b>Generate a new pump</b>.</td></tr>{% endfor %}

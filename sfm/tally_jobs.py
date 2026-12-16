@@ -25,9 +25,20 @@ def start_github(job_id):
     tok, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPO")
     if not tok or not repo:
         raise UserError("GitHub is not connected yet: add GITHUB_TOKEN and GITHUB_REPO in Vercel (see TALLY_AGENT_GUIDE.md).")
+    inputs = {"job_id": str(job_id)}
+    pump = (os.environ.get("FLEET_PUMP") or "").strip()
+    if pump and os.environ.get("TALLY_ROBOT_KEY"):
+        # FleetPump: the one shared robot serves every pump — tell it which pump and where it lives
+        site = (os.environ.get("SITE_URL") or "").strip().rstrip("/")
+        if not site:
+            from flask import has_request_context, request
+            site = request.host_url.rstrip("/") if has_request_context() else ""
+        if site.startswith("http://"):
+            site = "https://" + site[7:]
+        inputs.update(site=site, pump=pump)
     r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/tally-agent.yml/dispatches", timeout=15,
                       headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
-                      json={"ref": os.environ.get("GITHUB_REF", "main"), "inputs": {"job_id": str(job_id)}})
+                      json={"ref": os.environ.get("GITHUB_REF", "main"), "inputs": inputs})
     if r.status_code in (401, 403):
         raise UserError("GitHub did not accept the token (it was deleted or has expired), so the Tally robot "
                         "could not start.\nFix: GitHub → Settings → Developer settings → Tokens (classic) → Generate new "

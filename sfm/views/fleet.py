@@ -148,8 +148,12 @@ def pump(pid):
                   f"Fleet: “{f['name']}” saved — {f['status']}, valid until {f['valid_until'] or '—'}, "
                   f"updates {'auto' if f['auto_update'] else 'held'}, off: "
                   + (", ".join(k for k, v in f["features"].items() if not v) or "none"))
+            note = ""
+            if bool(f["auto_update"]) != bool(p["auto_update"]):
+                from .fleet_ops import apply_hold
+                note = apply_hold(cur, _pump(cur, pid), not f["auto_update"])
             flash(f"“{f['name']}” saved. The pump picks it up at its next check-in (within 6 hours, or at once "
-                  "when its owner opens Settings → Licence → Check now).", "success")
+                  "when its owner opens Settings → Licence → Check now)." + (f" {note}" if note else ""), "success")
             return redirect(url_for("fleet.pump", pid=pid))
         token = _sync_token(cur)
         kit = _ensure_kit(cur, p)
@@ -263,8 +267,8 @@ def push_now():
                       json={"ref": os.environ.get("GITHUB_REF", "main")})
     if r.status_code >= 300:
         raise UserError(f"GitHub refused to start the update ({r.status_code}): {r.text[:160]}")
-    flash("Update started — every client pump with automatic updates gets the current code in 1–2 minutes, "
-          "then its Vercel deploys it.", "success")
+    flash("Update started. Pumps running from the FleetPump repository already update by themselves on every push "
+          "(except held ones); this also copies the code to pumps that still have their own repository.", "success")
     return redirect(url_for("fleet.index"))
 
 
@@ -288,6 +292,7 @@ def _ensure_kit(cur, p):
 def _kit(p, master, kit=None):
     """The full setup kit: every Vercel setting grouped and explained, Supabase steps, GitHub steps."""
     from ..fleet import ENV_GROUPS, ROBOT_SECRETS, FEATURES as F
+    from .. import launch as _launch
     kit = kit or {}
     feats = p["features"] or {}
     on = lambda f: feats.get(f, True)
@@ -300,6 +305,12 @@ def _kit(p, master, kit=None):
             return master
         if src == "site":
             return site
+        if src == "robot:pump":
+            return _launch.slug(p["name"])
+        if src == "robot:key":
+            return _launch.robot_key(_launch.slug(p["name"])) or None
+        if src == "robot:repo":
+            return (p.get("github_repo") or "") or _repo()
         if src.startswith("gen:"):
             return kit.get(src[4:])
         if src.startswith("pump:"):
@@ -334,13 +345,9 @@ def _kit(p, master, kit=None):
         ]
     else:
         steps = [
-            {"key": "github", "title": "GitHub — the pump's repository", "lines": [
-                f"Create an EMPTY repository (no README) — easiest under {me}, e.g. {me}/{re.sub(r'[^a-z0-9]+', '-', (p['name'] or 'pump').lower()).strip('-')}.",
-                f"If it is in the pump owner's account instead: Settings → Collaborators → add {me} (Write) and accept the invitation.",
-                "Write it on this page under “Pump's GitHub repository” → Save."]},
-            {"key": "code", "title": "Send the code", "lines": [
-                "Fleet → “Send update to all pumps now”. In 1–2 minutes the repository has the complete system.",
-                "Check: GitHub → fleetPumpMain → Actions → fleet-sync shows a green tick."]},
+            {"key": "github", "title": "Code — nothing to create", "lines": [
+                f"Every pump runs from the one FleetPump repository ({_repo()}). No new GitHub repository per pump.",
+                "Leave “Pump's GitHub repository” empty (or write " + _repo() + ") — updates come from it automatically."]},
             {"key": "supabase", "title": "Supabase — the pump's database", "lines": [
                 "supabase.com → New project → name it after the pump, region South Asia (Mumbai).",
                 "Database password: letters and numbers only (no @ # / ? : %). Keep it.",
@@ -350,7 +357,7 @@ def _kit(p, master, kit=None):
                 "Photos: Storage → New bucket → name proof-files → Private → Save.",
                 "Project Settings → API: copy the Project URL (SUPABASE_URL) and the service_role key (SUPABASE_SERVICE_KEY)."]},
             {"key": "vercel", "title": "Vercel — put it online", "lines": [
-                "vercel.com → Add New → Project → Import the pump's repository.",
+                f"vercel.com → Add New → Project → Import {_repo()} again, with a NEW project name (e.g. the pump's name).",
                 "Application Preset: Other · Root Directory: ./ (do not import “agent” or “app” separately).",
                 "Environment Variables → paste the .env block below (Vercel accepts a whole .env at once), "
                 "then fill the empty ones (DATABASE_URL, SUPABASE_URL, SUPABASE_SERVICE_KEY, API keys) → Deploy.",
@@ -398,11 +405,12 @@ def _kit(p, master, kit=None):
         if on("tally"):
             steps.append({"key": "tally", "title": "Tally robot (optional)", "lines": [
                 "Tally Excel page → upload the pump's own Tally workbook.",
-                "Pump repository → Settings → Secrets and variables → Actions → add the 4 robot secrets below.",
-                "Vercel: GITHUB_TOKEN and GITHUB_REPO (below) → Redeploy."]})
+                "Paste the pump's TALLY_EMAIL and TALLY_PASSWORD in its keys. Nothing to add in GitHub: the one robot in "
+                f"{_repo()} serves every pump, each with its own key (FLEET_PUMP + TALLY_ROBOT_KEY below).",
+                "Vercel: GITHUB_TOKEN, GITHUB_REPO, FLEET_PUMP, TALLY_ROBOT_KEY (below) → Redeploy."]})
     env_text = "\n".join(f"{it['name']}={it['value'] or ''}" for g in groups if g["needed"] for it in g["items"]
                          if it["need"] != "optional" or it["value"])
-    return {"steps": steps, "groups": groups, "robot": robot if (not p.get("existing") and on("tally")) else [],
+    return {"steps": steps, "groups": groups, "robot": robot if (not p.get("existing") and on("tally") and (p.get("github_repo") or _repo()) != _repo()) else [],
             "env_text": env_text}
 
 
@@ -426,14 +434,19 @@ def targets():
         if not token or not secrets.compare_digest(request.headers.get("X-Fleet-Token", ""), token):
             abort(403)
         only = (request.args.get("repo") or "").strip()
+        main = _repo()
         if only:
-            cur.execute("SELECT * FROM fleet_pumps WHERE github_repo=%s", (only,))
+            cur.execute("SELECT * FROM fleet_pumps WHERE (github_repo=%s AND github_repo<>%s) OR vercel_project=%s",
+                        (only, main, only))
         else:
             cur.execute("""SELECT * FROM fleet_pumps WHERE github_repo <> '' AND auto_update AND status='active'
                            ORDER BY id""")
         lines = []
         for r in cur.fetchall():
-            line = r["github_repo"]
+            shared = r["github_repo"] == main
+            if shared and not ((r["launch"] or {}).get("mode") == "cli" and r["vercel_project"]):
+                continue                     # linked to the main repository: Vercel already deployed this push
+            line = "-" if shared else r["github_repo"]
             if (r["launch"] or {}).get("mode") == "cli" and r["vercel_project"]:
                 # this pump's Vercel cannot see GitHub: the workflow deploys it with the Vercel CLI
                 import base64

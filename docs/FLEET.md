@@ -1,39 +1,60 @@
-# FleetPump — one console for every petrol pump
+# FleetPump — one console, one repository, every petrol pump
 
-**FleetPump** (repository `binayakchoudhury08/fleetpump`, Vercel project `fleetpump`) is the console: it holds the
-code and the list of pumps — licences, names, features, updates — in **its own** Supabase. It runs no pump itself.
+**One repository for everything:** `brlabs-creation/fleetPumpMain`. It holds the code of the console AND of every
+pump. There is **no new GitHub repository per pump**, so 5 pumps or 500 pumps is the same work.
 
-Every pump — **Sai Fuel Mart too** — is a client: its own GitHub repository, its own Vercel, its own Supabase.
-Sai Fuel Mart keeps its database, logins and data exactly as they are.
+```
+                    brlabs-creation/fleetPumpMain  (one code)
+                                 │  every push to main
+      ┌──────────────┬───────────┼──────────────┬──────────────┐
+  Vercel: fleetpump  Vercel: ramfuels   Vercel: shivfuels   …  (one Vercel project per pump)
+  FLEET_CONSOLE=1    its own settings   its own settings
+  console Supabase   its own Supabase   its own Supabase
+```
+
+Each pump = its own **Vercel project** (made from the same repository) + its own **Supabase** + its own settings
+(name, keys, WhatsApp, Tally login). The settings decide which pump it is — not the code.
 
 ## 1. Put the FleetPump console online (once)
-1. Supabase → New project `fleetpump` (Mumbai) → Connect → Session pooler URI → this is `DATABASE_URL`.
-2. Vercel → Add New → Project → import `binayakchoudhury08/fleetpump` → name it **fleetpump** → Environment Variables:
+1. Supabase → New project `fleetpump` → Connect → Transaction pooler URI (port 6543) → this is `DATABASE_URL`.
+2. Vercel → Add New → Project → import `brlabs-creation/fleetPumpMain` → name it **fleetpump** → Environment Variables:
    | Name | Value |
    |---|---|
    | `FLEET_CONSOLE` | `1` |
    | `DATABASE_URL` | from step 1 |
    | `SECRET_KEY` | any long random text |
    | `SETUP_CODE` | a code you choose, for your first login |
-   | `FLEET_SYNC_TOKEN` | any long random text (also used in step 3) |
-   | `GITHUB_TOKEN` | a GitHub token (classic, scopes **repo** + **workflow**) — for “Send update now” |
-   | `GITHUB_REPO` | `binayakchoudhury08/fleetpump` |
+   | `FLEET_SYNC_TOKEN` | any long random text (also the master of every pump's Tally robot key) |
+   | `GITHUB_TOKEN` | GitHub token (classic, scopes **repo** + **workflow**) |
+   | `GITHUB_REPO` | `brlabs-creation/fleetPumpMain` |
+   | `VERCEL_TOKEN` | Vercel → Account Settings → Tokens |
+   | `VERCEL_TEAM_ID` | only if the pumps live in a Vercel team |
    Deploy → open it → setup code → create your login.
-3. GitHub → `fleetpump` → Settings → Secrets and variables → Actions:
-   secrets `FLEET_PAT` (the same token) and `FLEET_API_TOKEN` (= `FLEET_SYNC_TOKEN`), variable `FLEET_MASTER_URL`
-   (the console's address, e.g. `https://fleetpump.vercel.app`).
+3. GitHub → `fleetPumpMain` → Settings → Secrets and variables → Actions:
+   secrets `FLEET_PAT` (the same GitHub token) and `FLEET_API_TOKEN` (= `FLEET_SYNC_TOKEN`), variable
+   `FLEET_MASTER_URL` (the console's address, e.g. `https://fleetpump.vercel.app`).
 
-## 2. Add Sai Fuel Mart as a client (keeps its data)
-1. Console → Generate a pump → name *Sai Fuel Mart*, repository `binayakchoudhury08/sai-fuel-mart`, all features on,
-   tick **This pump is already running** → Generate.
-2. Sai Fuel Mart's Vercel → Environment Variables → add `LICENCE_KEY` and `LICENCE_SERVER` from its kit → Redeploy.
+## 2. New pump (about 5 minutes)
+Console → Generate a pump → **1 Gmail** → **2 Keys** (paste DATABASE_URL, AI keys, WhatsApp, Tally login …) →
+**3 Launch** (Vercel project from fleetPumpMain with every setting → deploy → live) → **4 Owner & kit**.
 
-## 3. New pumps
-Console → Generate a pump → give the owner the setup kit (their GitHub repo with you as collaborator, their
-Supabase, their Vercel with 5 variables).
+## 3. Updates
+- Push to `main` → every pump updates by itself (Vercel builds each project).
+- **Hold a pump:** untick *Get every update* → it stays on the version it runs now (FleetPump pins its Vercel to that
+  commit). Tick it again → it gets the newest version at once. Useful to try a change on one pump first.
+- Feature switches per pump; licence suspend / renew / valid-until; lock 3 days after expiry; 10 days offline grace.
 
-## Changes
-- Code is changed in `fleetpump`; every push goes to every pump with automatic updates (Sai Fuel Mart included),
-  or press **Send update to all pumps now** in the console.
-- Only for some pumps: a feature switch on each pump's page. Hold a pump: untick *Get every update*.
-- Licence: suspend / renew / valid-until per pump; lock screen 3 days after expiry; 10 days offline grace.
+## 4. Tally robot — one robot for every pump
+The robot (`.github/workflows/tally-agent.yml`) lives once in fleetPumpMain. A pump starts it with its own name and
+address; the robot works out that pump's key itself (HMAC of `FLEET_API_TOKEN`, the same as the pump's
+`TALLY_ROBOT_KEY`) and asks the pump for its own Tally login. Nothing secret is in the run inputs, so it is safe even
+while the repository is public. Each pump runs its own queue (one Tally session per pump at a time).
+
+## 5. Sai Fuel Mart
+It keeps its own repository (`binayakchoudhury08/sai-fuel-mart`) for now; fleet-sync copies every update there.
+Later it can move to fleetPumpMain too: Vercel → Sai Fuel Mart project → Settings → Git → connect
+`brlabs-creation/fleetPumpMain`, and on its pump page leave the repository empty. Same database, same data.
+
+## Other projects later
+The same pattern works for any product: one repository per **product** (not per customer), one Vercel project +
+one database per customer, a console that holds the customer list and settings.

@@ -6,7 +6,16 @@ on:
       job_id:
         description: "Tally job id from the website"
         required: true
-concurrency: { group: tally-agent, cancel-in-progress: false }   # one Tally session at a time
+      site:
+        description: "Pump website (FleetPump pumps) — empty = this repository's own SFM_SITE secret"
+        required: false
+        default: ""
+      pump:
+        description: "Pump short name (FleetPump pumps)"
+        required: false
+        default: ""
+# one Tally session at a time PER PUMP (each pump has its own Tally Cloud account)
+concurrency: { group: "tally-agent-${{ inputs.pump || 'main' }}", cancel-in-progress: false }
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -22,8 +31,14 @@ jobs:
       - name: Run the Tally job
         env:
           JOB_ID: ${{ inputs.job_id }}
-          SFM_SITE: ${{ secrets.SFM_SITE }}            # https://sai-fuel-mart.vercel.app
-          SFM_SECRET: ${{ secrets.SFM_SECRET }}        # same value as CRON_SECRET in Vercel
-          TALLY_EMAIL: ${{ secrets.TALLY_EMAIL }}
-          TALLY_PASSWORD: ${{ secrets.TALLY_PASSWORD }}
+          # FleetPump pump: the robot works out the pump's own key from FLEET_API_TOKEN and asks the pump for its
+          # Tally login — nothing secret is in the inputs, so the public run page shows nothing private.
+          PUMP_SITE: ${{ inputs.site }}
+          FLEET_PUMP: ${{ inputs.pump }}
+          FLEET_API_TOKEN: ${{ inputs.pump != '' && secrets.FLEET_API_TOKEN || '' }}
+          # single site (this repository's own secrets) — used only when no pump is given
+          SFM_SITE: ${{ inputs.pump == '' && secrets.SFM_SITE || '' }}
+          SFM_SECRET: ${{ inputs.pump == '' && secrets.SFM_SECRET || '' }}
+          TALLY_EMAIL: ${{ inputs.pump == '' && secrets.TALLY_EMAIL || '' }}
+          TALLY_PASSWORD: ${{ inputs.pump == '' && secrets.TALLY_PASSWORD || '' }}
         run: python agent/tally_agent.py

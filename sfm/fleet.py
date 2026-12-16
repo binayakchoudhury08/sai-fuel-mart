@@ -284,9 +284,13 @@ ENV_GROUPS = [
         ("TANK_SYNC_SECRET", "optional", "gen:tank", "Lets the tank gauge page send readings.", "Generated for this pump."),
     ]},
     {"key": "tally", "title": "Tally robot (Tally Cloud via GitHub Actions)", "feature": ("tally",), "items": [
-        ("GITHUB_TOKEN", "feature", None, "Starts the Tally robot in the pump's repository.",
+        ("GITHUB_TOKEN", "feature", None, "Starts the Tally robot (FleetPump's token is used when empty).",
          "GitHub → Settings → Developer settings → Tokens (classic), scopes repo + workflow."),
-        ("GITHUB_REPO", "feature", "pump:github_repo", "The pump's own repository.", "owner/repo"),
+        ("GITHUB_REPO", "feature", "robot:repo", "The FleetPump repository the robot lives in (shared by every pump).", "owner/repo"),
+        ("FLEET_PUMP", "feature", "robot:pump", "This pump's short name for the shared robot.", "Made from the pump name."),
+        ("TALLY_ROBOT_KEY", "feature", "robot:key", "This pump's own robot key (worked out from FLEET_SYNC_TOKEN).", "Generated."),
+        ("TALLY_EMAIL", "feature", None, "Tally Cloud login email of this pump.", "The pump's Tally Cloud account."),
+        ("TALLY_PASSWORD", "feature", None, "Tally Cloud login password of this pump.", "The pump's Tally Cloud account."),
     ]},
 ]
 # GitHub Actions secrets the Tally robot needs in the PUMP's repository (not Vercel)

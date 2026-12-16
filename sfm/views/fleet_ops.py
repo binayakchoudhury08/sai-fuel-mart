@@ -46,8 +46,11 @@ def pump_env(p, kit, keys, master):
     env = {"SECRET_KEY": kit.get("secret"), "SETUP_CODE": kit.get("setup"), "LICENCE_KEY": p["licence_key"],
            "LICENCE_SERVER": master, "CRON_SECRET": kit.get("cron"), "WA_VERIFY_TOKEN": kit.get("verify"),
            "TANK_SYNC_SECRET": kit.get("tank"), "WA_OWNERS": p["wa_owners"] or None,
-           "GITHUB_REPO": p["github_repo"] or None,
+           "GITHUB_REPO": p["github_repo"] or launch.main_repo(),
            "GITHUB_TOKEN": keys.get("GITHUB_TOKEN") or os.environ.get("GITHUB_TOKEN") or None}
+    if (p["github_repo"] or launch.main_repo()) == launch.main_repo():    # shared robot: per-pump key
+        slug = launch.slug(p["name"])
+        env.update(FLEET_PUMP=slug, TALLY_ROBOT_KEY=launch.robot_key(slug) or None)
     for k, v in keys.items():
         if k not in launch.DEPLOY_ONLY and v:
             env[k] = v
@@ -162,7 +165,9 @@ def _sync_vercel(cur, p, keys, redeploy=True):
         kit = _ensure_kit(cur, p)
         launch.set_env(p["vercel_project"], pump_env(p, kit, keys, request.host_url.rstrip("/")), keys)
         if redeploy:
-            launch.deploy(p["vercel_project"], launch.slug(p["name"]), p["github_repo"], (p["launch"] or {}).get("mode", "git"), keys)
+            L = p["launch"] or {}
+            launch.deploy(p["vercel_project"], launch.slug(p["name"]), p["github_repo"] or launch.main_repo(),
+                          L.get("mode", "git"), keys, sha=L.get("pinned"))
         return "Sent to its Vercel and redeploying."
     except UserError as e:
         return f"Saved, but Vercel was not updated: {e}"
@@ -170,8 +175,38 @@ def _sync_vercel(cur, p, keys, redeploy=True):
         return f"Saved, but Vercel was not updated: {str(e)[:120]}"
 
 
+# ------------------------------------------------------------------ updates: follow main, or hold on a version
+def apply_hold(cur, p, hold):
+    """One repository for every pump → 'updates held' pins the pump's Vercel to the commit it runs now;
+    switching updates back on follows main again and deploys the newest code. Returns a short note."""
+    if not p["vercel_project"] or (p["github_repo"] or launch.main_repo()) != launch.main_repo():
+        return ""
+    L = p["launch"] or {}
+    if L.get("mode") == "cli":
+        return ""                                         # CLI pumps: fleet-sync simply skips held pumps
+    keys = keys_of(p)
+    try:
+        if hold and not L.get("pinned"):
+            sha = launch.current_sha(p["vercel_project"], keys)
+            if not sha:
+                return "Could not read its current version from Vercel — updates are not held yet."
+            launch.set_hold(p["vercel_project"], keys, sha)
+            _set_launch(cur, p["id"], pinned=sha)
+            return f"Held on version {sha[:7]}."
+        if not hold and L.get("pinned"):
+            launch.set_hold(p["vercel_project"], keys, None)
+            cur.execute("UPDATE fleet_pumps SET launch = launch - 'pinned' WHERE id=%s", (p["id"],))
+            launch.deploy(p["vercel_project"], launch.slug(p["name"]), launch.main_repo(), "git", keys)
+            return "Updates back on — deploying the newest version now."
+    except UserError as e:
+        return f"Vercel was not changed: {e}"
+    except Exception as e:
+        return f"Vercel was not changed: {str(e)[:120]}"
+    return ""
+
+
 # ------------------------------------------------------------------ launch steps (called one by one by the page)
-STEPS = ("repo", "code", "vercel", "deploy", "live")
+STEPS = ("vercel", "deploy", "live")
 
 
 @bp.route("/fleet/<int:pid>/launch/<step>", methods=["POST"])
@@ -187,35 +222,24 @@ def launch_step(pid, step):
             keys = keys_of(p)
             L = p["launch"] or {}
             name = launch.slug(p["name"])
-            if step == "repo":
-                full, how = launch.create_repo(launch.slug(p["name"], "-"))
-                cur.execute("UPDATE fleet_pumps SET github_repo=%s WHERE id=%s", (full, pid))
-                _set_launch(cur, pid, repo="done")
-                return jsonify(ok=True, done=True, msg=f"GitHub repository {full} {how}.")
-            if not p["github_repo"]:
-                return jsonify(ok=False, msg="Step 1 first: the GitHub repository.")
-            if step == "code":
-                if launch.code_arrived(p["github_repo"]):
-                    _set_launch(cur, pid, code="done")
-                    return jsonify(ok=True, done=True, msg="The code is in the repository.")
-                if not L.get("code_sent_at") or time.time() - float(L["code_sent_at"]) > 300:
-                    launch.send_code(p["github_repo"])
-                    _set_launch(cur, pid, code_sent_at=time.time())
-                return jsonify(ok=True, done=False, wait=15, msg="Copying the code (GitHub Actions, about 1 minute)…")
+            repo = p["github_repo"] or launch.main_repo()
             if step == "vercel":
                 if not keys.get("DATABASE_URL"):
                     return jsonify(ok=False, msg="Paste DATABASE_URL in Keys first (the pump's Supabase).")
+                if not p["github_repo"]:
+                    cur.execute("UPDATE fleet_pumps SET github_repo=%s WHERE id=%s", (repo, pid))
+                    p = _pump(cur, pid)
                 kit = _ensure_kit(cur, p)
-                pj, acct, mode = launch.create_project(name, p["github_repo"], pump_env(p, kit, keys, master), keys)
+                pj, acct, mode = launch.create_project(name, repo, pump_env(p, kit, keys, master), keys)
                 cur.execute("UPDATE fleet_pumps SET vercel_project=%s WHERE id=%s", (pj, pid))
                 _set_launch(cur, pid, vercel="done", mode=mode, account=acct)
-                return jsonify(ok=True, done=True, msg=f"Vercel project “{name}” ready with every setting "
-                               f"({'deploys on every push' if mode == 'git' else 'deploys from GitHub Actions'}).")
+                return jsonify(ok=True, done=True, msg=f"Vercel project “{name}” made from {repo} with every setting "
+                               f"({'updates with every push' if mode == 'git' else 'deployed from GitHub Actions'}).")
             if not p["vercel_project"]:
-                return jsonify(ok=False, msg="Step 3 first: the Vercel project.")
+                return jsonify(ok=False, msg="Step 1 first: the Vercel project.")
             if step == "deploy":
                 if not L.get("deploy_at") or time.time() - float(L["deploy_at"]) > 600 or request.args.get("again"):
-                    launch.deploy(p["vercel_project"], name, p["github_repo"], L.get("mode", "git"), keys)
+                    launch.deploy(p["vercel_project"], name, repo, L.get("mode", "git"), keys, sha=L.get("pinned"))
                     _set_launch(cur, pid, deploy_at=time.time())
                 state, url = launch.deploy_state(p["vercel_project"], keys)
                 if url:

@@ -18,6 +18,14 @@ def _internal_ok():
     return bool(secret) and _s.compare_digest(sent, secret)
 
 
+def _robot_ok():
+    """Tally robot doors: CRON_SECRET (own-repository robot) or this pump's TALLY_ROBOT_KEY (shared FleetPump robot)."""
+    if _internal_ok():
+        return True
+    key = os.environ.get("TALLY_ROBOT_KEY", "")
+    return bool(key) and _s.compare_digest(request.headers.get("x-robot-key", ""), key)
+
+
 @bp.route("/api/wa/webhook", methods=["GET"])
 def verify():
     """Meta checks the webhook once: we answer with the challenge if the verify token matches.
@@ -226,16 +234,29 @@ def closing_work():
 # ---------- Tally Cloud agent (GitHub Actions) — protected by CRON_SECRET
 @bp.route("/api/tally/job/<int:jid>", methods=["GET"])
 def tally_job(jid):
-    if not _internal_ok():
+    if not _robot_ok():
         return jsonify({"ok": False}), 401
     from .. import db
     j = db.one("SELECT id, kind, params, state FROM tally_jobs WHERE id=%s", (jid,))
     return jsonify({"ok": bool(j), "job": j})
 
 
+@bp.route("/api/tally/job/<int:jid>/login", methods=["GET"])
+def tally_login(jid):
+    """The shared robot asks for this pump's Tally Cloud login — only for a job that is still running."""
+    if not _robot_ok():
+        return jsonify({"ok": False}), 401
+    from .. import db
+    row = db.one("SELECT state FROM tally_jobs WHERE id=%s", (jid,))
+    if not row or row["state"] in ("done", "failed", "review_required"):
+        return jsonify({"ok": False}), 409
+    return jsonify({"ok": True, "login": {"TALLY_EMAIL": os.environ.get("TALLY_EMAIL", ""),
+                                          "TALLY_PASSWORD": os.environ.get("TALLY_PASSWORD", "")}})
+
+
 @bp.route("/api/tally/job/<int:jid>/retry-login", methods=["POST"])
 def tally_retry_login(jid):
-    if not _internal_ok():
+    if not _robot_ok():
         return jsonify({"ok": False}), 401
     from ..tally_jobs import retry_login_job
     job = retry_login_job(jid)
@@ -244,7 +265,7 @@ def tally_retry_login(jid):
 
 @bp.route("/api/tally/job/<int:jid>/active")
 def tally_active(jid):
-    if not _internal_ok():
+    if not _robot_ok():
         return jsonify({"ok": False}), 401
     from .. import db
     row = db.one("SELECT state FROM tally_jobs WHERE id=%s", (jid,))
@@ -253,7 +274,7 @@ def tally_active(jid):
 
 @bp.route("/api/tally/job/<int:jid>/claim", methods=["POST"])
 def tally_claim(jid):
-    if not _internal_ok():
+    if not _robot_ok():
         return jsonify({"ok": False}), 401
     from ..tally_jobs import claim_job
     ok = claim_job(jid)
@@ -262,7 +283,7 @@ def tally_claim(jid):
 
 @bp.route("/api/tally/job/<int:jid>/wait/<field>", methods=["GET"])
 def tally_wait(jid, field):
-    if not _internal_ok() or field not in ("pin", "company", "import", "command"):
+    if not _robot_ok() or field not in ("pin", "company", "import", "command"):
         return jsonify({"ok": False}), 401
     from ..tally_jobs import agent_wait
     return jsonify(agent_wait(jid, field))
@@ -270,7 +291,7 @@ def tally_wait(jid, field):
 
 @bp.route("/api/tally/job/<int:jid>/xml", methods=["GET"])
 def tally_xml(jid):
-    if not _internal_ok():
+    if not _robot_ok():
         return jsonify({"ok": False}), 401
     from ..tally_jobs import agent_xml
     res = agent_xml(jid)
@@ -281,7 +302,7 @@ def tally_xml(jid):
 
 @bp.route("/api/tally/job/<int:jid>/step", methods=["POST"])
 def tally_step(jid):
-    if not _internal_ok():
+    if not _robot_ok():
         return jsonify({"ok": False}), 401
     import base64
     from ..tally_jobs import agent_step
@@ -292,7 +313,7 @@ def tally_step(jid):
 
 @bp.route("/api/tally/job/<int:jid>/file", methods=["POST"])
 def tally_file(jid):
-    if not _internal_ok():
+    if not _robot_ok():
         return jsonify({"ok": False}), 401
     from .. import db, wa
     j = db.one("SELECT phone FROM tally_jobs WHERE id=%s AND state NOT IN ('failed','done','review_required')", (jid,))
@@ -317,7 +338,7 @@ def tick():
 
 @bp.route("/api/tally/job/<int:jid>/session", methods=["POST"])
 def tally_session(jid):
-    if not _internal_ok():
+    if not _robot_ok():
         return jsonify({"ok": False}), 401
     from ..tally_jobs import session_next
     body = request.get_json(silent=True) or {}

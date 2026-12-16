@@ -1,8 +1,15 @@
-"""FleetPump launch automation: GitHub repository → code → Vercel project (with every setting) → deploy → live.
+"""FleetPump launch automation: Vercel project (with every setting) → deploy → live.
 
-Uses the console's GITHUB_TOKEN (same owner as GITHUB_REPO) and a Vercel token: the pump's own VERCEL_TOKEN if one
-was pasted in its keys, otherwise the console's VERCEL_TOKEN (+ VERCEL_TEAM_ID for a team).
+ONE repository for every pump: each pump is its own Vercel project linked to the main FleetPump repository
+(GITHUB_REPO of the console, e.g. brlabs-creation/fleetPumpMain) with its own settings and database. One push to
+main updates every pump; a pump with "updates held" is pinned to its current commit (Vercel ignored-build step).
+Old pumps that have their own repository still work (fleet-sync copies the code to them).
+
+Uses a Vercel token: the pump's own VERCEL_TOKEN if one was pasted in its keys, otherwise the console's VERCEL_TOKEN
+(+ VERCEL_TEAM_ID for a team).
 """
+import hashlib
+import hmac
 import os
 import re
 
@@ -43,6 +50,17 @@ def gh(method, path, **kw):
     return r
 
 
+def main_repo():
+    return (os.environ.get("GITHUB_REPO") or "brlabs-creation/fleetPumpMain").strip()
+
+
+def robot_key(pump):
+    """Per-pump key for the shared Tally robot: HMAC(FLEET_SYNC_TOKEN, pump). The robot (GitHub secret
+    FLEET_API_TOKEN = same value) works it out itself, so no pump secret ever shows in the public run page."""
+    master = (os.environ.get("FLEET_SYNC_TOKEN") or "").strip()
+    return hmac.new(master.encode(), f"tally:{pump}".encode(), hashlib.sha256).hexdigest() if master else ""
+
+
 def create_repo(name):
     owner = gh_owner()
     full = f"{owner}/{name}"
@@ -57,10 +75,10 @@ def create_repo(name):
     return r.json().get("full_name") or full, "created"
 
 
-def send_code(repo):
-    main = os.environ.get("GITHUB_REPO") or "brlabs-creation/fleetPumpMain"
-    r = gh("POST", f"/repos/{main}/actions/workflows/fleet-sync.yml/dispatches",
-           json={"ref": os.environ.get("GITHUB_REF", "main"), "inputs": {"repo": repo}})
+def send_code(target):
+    """Start fleet-sync for one pump: `target` = its own repository (old pumps) or its Vercel project id."""
+    r = gh("POST", f"/repos/{main_repo()}/actions/workflows/fleet-sync.yml/dispatches",
+           json={"ref": os.environ.get("GITHUB_REF", "main"), "inputs": {"repo": target}})
     if r.status_code >= 300:
         raise UserError(f"GitHub did not start the copy ({r.status_code}): {r.text[:160]}")
 
@@ -126,17 +144,34 @@ def set_env(project_id, env, keys):
         raise UserError(f"Vercel did not take the settings ({r.status_code}): {r.text[:200]}")
 
 
-def deploy(project_id, name, repo, mode, keys):
+def deploy(project_id, name, repo, mode, keys, sha=None):
     if mode == "cli":
-        send_code(repo)                                       # the fleet-sync workflow copies AND deploys this pump
+        send_code(project_id if repo == main_repo() else repo)   # fleet-sync deploys this pump with the Vercel CLI
         return "started by GitHub Actions"
     owner, rname = repo.split("/")
-    r = vc("POST", "/v13/deployments", keys, json={
-        "name": name, "project": project_id, "target": "production",
-        "gitSource": {"type": "github", "org": owner, "repo": rname, "ref": "main"}})
+    src = {"type": "github", "org": owner, "repo": rname, "ref": "main"}
+    if sha:
+        src["sha"] = sha                                      # a held pump is rebuilt on its pinned version
+    r = vc("POST", "/v13/deployments", keys, json={"name": name, "project": project_id, "target": "production",
+                                                    "gitSource": src})
     if r.status_code >= 300:
         raise UserError(f"Vercel did not start the deploy ({r.status_code}): {r.text[:200]}")
     return r.json().get("id", "")
+
+
+def current_sha(project_id, keys):
+    """Commit the pump runs now (its latest ready production deploy)."""
+    r = vc("GET", "/v6/deployments", keys, params={"projectId": project_id, "target": "production", "state": "READY", "limit": 1})
+    dep = (r.json().get("deployments") or [{}])[0] if r.status_code == 200 else {}
+    return (dep.get("meta") or {}).get("githubCommitSha", "")
+
+
+def set_hold(project_id, keys, sha):
+    """sha → keep the pump on that commit (Vercel skips every other commit); None → follow main again."""
+    cmd = f'test "$VERCEL_GIT_COMMIT_SHA" != "{sha}"' if sha else None
+    r = vc("PATCH", f"/v9/projects/{project_id}", keys, json={"commandForIgnoringBuildStep": cmd})
+    if r.status_code >= 300:
+        raise UserError(f"Vercel did not take the update setting ({r.status_code}): {r.text[:160]}")
 
 
 def deploy_state(project_id, keys):
