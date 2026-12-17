@@ -660,11 +660,29 @@ def yesno_popup(text):
     return "yes/no" in text.lower().replace(" ", "") or ("yesno" in v and "backup" in v)
 
 
-def clear_backup_typing(desk):
-    """Text typed into "Backup Company Data before Import" opens its Yes/No list — wipe it and close the list."""
-    for _ in range(80):
+def clear_backup_typing(desk, n=60):
+    """Text typed into "Backup Company Data before Import" opens its Yes/No list — delete just those characters.
+    (No Escape: in Tally that leaves the form. No extra Backspace: on an empty field it moves back a field.)"""
+    for _ in range(n):
         desk.keyboard.press("Backspace")
-    desk.keyboard.press("Escape"); time.sleep(1)
+    time.sleep(1)
+
+
+def back_to_file_row(desk):
+    """From "Backup Company Data" go back ONE field with the keyboard (a mouse click does not move Tally's focus over
+    the remote desktop — #104). True when File to Import is the active row or its List of Files is open."""
+    for key in ("Shift+Tab", "Backspace", "Shift+Tab"):
+        if on_file_to_import(desk):
+            return True
+        text, _ = read_screen(desk)
+        desk.keyboard.press(key); time.sleep(1.2)
+    return on_file_to_import(desk)
+
+
+def type_file_name(desk, name):
+    remote_type(desk, name); time.sleep(1.5)                      # Tally narrows the List of Files to this file
+    _safe(lambda: wait_screen(desk, lambda t: right_file(t, name), 6))
+    desk.keyboard.press("Enter"); time.sleep(1.5)                 # → Backup Company Data (stop here)
 
 
 def fill_import_form(desk, folder, name, force_path=False):
@@ -691,24 +709,18 @@ def fill_import_form(desk, folder, name, force_path=False):
     if path_dialog(text) or "specifyfilepath" in compact(text):   # the path box is still open: confirm it
         desk.keyboard.press("Enter"); time.sleep(2)
         text, _ = read_screen(desk)
-    if yesno_popup(text):                                         # already past File to Import (Tally kept an old file)
-        clear_backup_typing(desk)
-    # Type the name ONLY when File to Import is the active row / its list is open; otherwise click that row first.
-    # (17 Dec: Tally kept the old file, focus went to Backup and the name was typed there.)
-    if on_file_to_import(desk):
-        remote_type(desk, name); time.sleep(1.5)                  # Tally narrows the list to this file
-        desk.keyboard.press("Enter"); time.sleep(1.5)             # → Backup Company Data (stop here)
-    else:
-        select_import_file(desk, folder, name); time.sleep(1.5)
+    # Type the name ONLY when File to Import is the active row / its list is open — never into another field.
+    # (17 Dec #103/#104: Tally kept the old file, focus went on to Backup.)
+    if not on_file_to_import(desk) and not back_to_file_row(desk):
+        raise RuntimeError("Could not get back to File to Import; nothing was typed or imported")
+    type_file_name(desk, name)
     text, _ = read_screen(desk)
-    if yesno_popup(text):
-        clear_backup_typing(desk)
+    if yesno_popup(text):                                         # the name still landed in Backup: delete exactly it
+        clear_backup_typing(desk, len(name))
         text, _ = read_screen(desk)
-    if not right_file(text, name):                                # still an old name in File to Import → pick it again
-        click_setting(desk, ["File to Import"], value_field=True); time.sleep(1.5)
-        if on_file_to_import(desk):
-            remote_type(desk, name); time.sleep(1.5)
-            desk.keyboard.press("Enter"); time.sleep(1.5)
+    if not right_file(text, name):                                # still the old name → go back once more and retype
+        if back_to_file_row(desk):
+            type_file_name(desk, name)
 
 
 def import_xml(desk, uploaded, company, expected):
