@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, void with context %}{% from "_head.html" import head %}{% block title %}Loyalty{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('wallet', '--c-proofs', 'Loyalty programme', rules.per_litre ~ ' point(s) a litre · 1 point = ₹' ~ rules.value ~ ' · redeem from ' ~ rules.min_redeem ~ ' points') }}</div>
+<div class="stats"><div><b>{{ members|selectattr('active')|list|length }}</b><span>Members</span></div><div><b>{{ month.earned|qty }}</b><span>Points given this month</span></div>
+<div><b>{{ month.given|inr }}</b><span>Redeemed this month</span></div><div><b>{{ liability|inr }}</b><span>Points not yet spent (worth)</span></div></div>
+
+<div class="split">
+<section class="section" style="--sc:var(--c-proofs)"><header><h2>Find a card</h2></header><div class="body">
+<form method="get" class="formrow"><div><label>Card no., mobile or vehicle</label><input name="q" value="{{ q }}" autofocus placeholder="LC1001 / 98xxxxxxxx / WB23A1234"></div><div style="flex:0"><button class="btn">Find</button></div></form>
+{% if q and not found %}<p class="notice" style="margin-top:12px">No card for “{{ q }}”. Add the customer below.</p>{% endif %}
+{% if found %}<div style="margin-top:14px;padding:14px;border-radius:14px;background:var(--sunk)">
+<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b style="font-size:1.15rem">{{ found.name }}</b><br><small>{{ found.card_no }} · {{ found.mobile or 'no mobile' }} · {{ found.vehicle_no or 'no vehicle' }}</small></div>
+<div style="text-align:right"><b style="font:700 2rem var(--cond)">{{ fp|qty }}</b><br><small>points · worth {{ (fp * rules.value)|inr }}</small></div></div>
+<div class="split" style="margin-top:12px">
+<form method="post" action="{{ url_for('loyalty.earn') }}">{{ hidden() }}<input type="hidden" name="member_id" value="{{ found.id }}"><b>Give points</b><div class="fields">
+<div><label>Fuel</label><select name="fuel_code">{% for c, r in rates.items() if r %}<option value="{{ c }}" {{ 'selected' if c == 'HSD' }}>{{ c }} ₹{{ r }}</option>{% endfor %}</select></div>
+<div><label>Litres</label><input name="litres" inputmode="decimal"></div><div><label>or bill ₹</label><input name="bill_amount" inputmode="decimal"></div></div>
+{% if sms and found.mobile %}<label class="check"><input type="checkbox" name="sms" value="1" checked> SMS the customer</label>{% endif %}
+<p><button class="btn">Give points</button></p></form>
+<form method="post" action="{{ url_for('loyalty.redeem') }}">{{ hidden() }}<input type="hidden" name="member_id" value="{{ found.id }}"><b>Redeem</b><div class="fields">
+<div><label>Points</label><input name="points" inputmode="decimal" value="{{ fp if fp >= rules.min_redeem else '' }}"></div>
+<div><label>Discount from</label><select name="from_counter"><option value="1">Counter cash</option><option value="0">Not from counter</option></select></div></div>
+<p><button class="btn secondary" {{ 'disabled' if fp < rules.min_redeem }}>Redeem</button></p>{% if fp < rules.min_redeem %}<p class="hint">Needs {{ rules.min_redeem }} points.</p>{% endif %}</form>
+</div></div>{% endif %}
+</div>
+<details class="add" {% if q and not found %}open{% endif %}><summary>New member</summary><div class="body"><form method="post" action="{{ url_for('loyalty.save_member') }}">{{ hidden() }}<div class="fields">
+<div><label>Name</label><input name="name" required></div><div><label>Mobile</label><input name="mobile" inputmode="tel" value="{{ q if q.isdigit() }}"></div><div><label>Vehicle no.</label><input name="vehicle_no" autocapitalize="characters"></div></div>
+<p><button class="btn">Create card</button></p></form></div></details></section>
+
+<section class="section"><header><h2>Recent</h2></header><div class="body flush tablewrap"><table><tbody>
+{% for t in recent %}<tr class="{% if t.voided %}void{% endif %}"><td>{{ t.business_date|d }}</td><td><a href="?q={{ t.card_no }}">{{ t.name }}</a></td>
+<td class="num {{ 'pos' if t.points > 0 else 'neg' }}">{{ '+' if t.points > 0 }}{{ t.points|qty }}</td><td><small>{% if t.kind == 'earn' %}{{ t.litres|qty }} L {{ t.fuel_code }}{% else %}{{ t.value|inr }} off{% if t.counter %} (counter){% endif %}{% endif %}</small></td>
+<td class="actions keep">{% if not t.voided and can('cancel_entries') %}{{ void(url_for('loyalty.void', tid=t.id), back=request.full_path) }}{% endif %}</td></tr>
+{% else %}<tr><td class="empty">Nothing yet.</td></tr>{% endfor %}</tbody></table></div></section></div>
+
+<section class="section"><header><h2>Members</h2><input type="search" placeholder="Find" data-filter="#lm" style="max-width:200px"></header><div class="body flush tablewrap"><table id="lm"><thead><tr><th>Card</th><th>Name</th><th>Mobile</th><th>Vehicle</th><th class="num">Litres</th><th class="num">Points</th><th>Last visit</th></tr></thead><tbody>
+{% for m in members %}<tr class="{% if not m.active %}void{% endif %}"><td><a href="?q={{ m.card_no }}">{{ m.card_no }}</a></td><td>{{ m.name }}</td><td>{{ m.mobile }}</td><td>{{ m.vehicle_no }}</td><td class="num">{{ m.litres|qty }}</td><td class="num"><b>{{ m.points|qty }}</b></td><td>{{ m.last_on|d if m.last_on else '—' }}</td></tr>
+{% else %}<tr><td colspan="7" class="empty">No members yet.</td></tr>{% endfor %}</tbody></table></div>
+{% if can('setup') %}<details class="add"><summary>Rules</summary><div class="body"><form method="post" action="{{ url_for('loyalty.rules') }}">{{ hidden() }}<div class="fields">
+<div><label>Points for each litre</label><input name="per_litre" value="{{ rules.per_litre }}"></div><div><label>₹ value of one point</label><input name="value" value="{{ rules.value }}"></div>
+<div><label>Least points to redeem</label><input name="min_redeem" value="{{ rules.min_redeem }}"></div></div><p><button class="btn small">Save rules</button></p></form></div></details>{% endif %}</section>
+{% endblock %}

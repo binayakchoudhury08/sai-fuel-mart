@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% from "_head.html" import head %}{% block title %}Tanker sales{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('truck', '--c-tanks', 'Tanker sales', 'Loads sold straight to customers. Your tanks are not touched.') }}
+<div class="btnrow"><a class="btn" href="{{ url_for('tanker.new') }}">+ Tanker sale</a><a class="btn secondary" href="{{ url_for('tanker.register_xlsx', start=start.isoformat(), end=end.isoformat()) }}">Excel</a></div></div>
+<div class="stats"><div><b>{{ tot.litres|qty }} L</b><span>Sold {{ start|d }} – {{ end|d }}</span></div><div><b>{{ tot.amount|inr }}</b><span>Sale value</span></div>
+<div><b class="{{ 'neg' if tot.loss > 0 else '' }}">{{ tot.loss|qty }} L</b><span>Transit loss</span></div><div><b class="pos">{{ tot.margin|inr }}</b><span>Margin over purchase rate</span></div></div>
+<section class="section" style="--sc:var(--c-tanks)"><header><h2>Sales</h2><form class="formrow noprint" method="get"><div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div><div style="flex:0"><button class="btn secondary">Show</button></div></form></header>
+<div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Bill</th><th>Customer</th><th>Vehicle</th><th class="num">Loaded</th><th class="num">Delivered</th><th class="num">Amount</th><th>Paid by</th><th>E-way bill</th></tr></thead><tbody>
+{% for s in sales %}<tr class="{% if s.voided %}void{% endif %}"><td>{{ s.business_date|d }}</td><td><a href="{{ url_for('tanker.sale', sid=s.id) }}"><b>{{ s.bill_no }}</b></a></td><td>{{ s.customer }}</td><td>{{ s.vehicle_no }}</td>
+<td class="num">{{ s.litres|qty }} {{ s.fuel_code }}</td><td class="num">{% if s.delivered_l is not none %}{{ s.delivered_l|qty }}{% set l = s.litres - s.delivered_l %}{% if l %}<br><small class="{{ 'neg' if l > 0 else 'pos' }}">{{ '−' if l > 0 else '+' }}{{ (l|abs)|qty }} L</small>{% endif %}{% else %}<span class="chip warn">not entered</span>{% endif %}</td>
+<td class="num"><b>{{ s.amount|inr }}</b></td><td>{{ s.pay_mode }}</td><td>{% if s.ewb_no %}<span class="chip go">{{ s.ewb_no }}</span>{% elif s.ewb_id %}<span class="chip warn">draft</span>{% else %}—{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="empty">No tanker sales in these dates.</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

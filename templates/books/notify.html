@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}SMS &amp; e-mail{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('bell', '--c-proofs', 'SMS & e-mail', 'Payment receipts, balances, statements and the owner’s morning alerts.') }}</div>
+<div class="stats"><div><b>{% if s.email %}<span class="pos">Ready</span>{% else %}<span class="neg">Not set up</span>{% endif %}</b><span>E-mail{% if s.email %} from {{ s.email_from }}{% endif %}</span></div>
+<div><b>{% if s.sms %}<span class="pos">Ready</span>{% else %}<span class="neg">Not set up</span>{% endif %}</b><span>SMS{% if s.sms %} via {{ s.sms_provider }}{% endif %}</span></div></div>
+{% if not s.email or not s.sms %}<div class="notice"><b>To switch these on</b>, add these in the pump's Vercel → Settings → Environment Variables, then redeploy:
+<ul>{% if not s.email %}<li><b>E-mail</b>: SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASSWORD, SMTP_FROM. With Gmail: smtp.gmail.com, and an App password (Google account → Security → App passwords).</li>{% endif %}
+{% if not s.sms %}<li><b>SMS</b>: SMS_PROVIDER = fast2sms and SMS_API_KEY (Fast2SMS → Dev API), or SMS_PROVIDER = url and SMS_URL with {to}, {text} and {key} in it for any other provider. Indian SMS need DLT registration with your provider.</li>{% endif %}</ul>
+WhatsApp buttons (on receipts) always work: they open WhatsApp with the message ready.</div>{% endif %}
+<div class="split">
+<section class="section" style="--sc:var(--c-proofs)"><header><h2>Automatic messages</h2></header><div class="body">
+<form method="post" action="{{ url_for('notify.settings') }}">{{ hidden() }}
+<p><b>When a party pays</b>, send the receipt by:</p><p class="btnrow"><label class="check"><input type="checkbox" name="pr_sms" value="1" {{ 'checked' if 'sms' in want }}> SMS</label><label class="check"><input type="checkbox" name="pr_email" value="1" {{ 'checked' if 'email' in want }}> E-mail</label></p>
+<p style="margin-top:12px"><b>Every morning</b>, send the owner low stock, vendor bills due and unmatched bank lines:</p>
+<div class="fields"><div><label>Owner e-mail</label><input name="owner_email" type="email" value="{{ st.notify_owner_email }}"></div><div><label>Owner mobile</label><input name="owner_mobile" inputmode="tel" value="{{ st.notify_owner_mobile }}"></div></div>
+<p><button class="btn">Save</button></p></form>
+{% if preview %}<p class="hint" style="white-space:pre-line;margin-top:10px"><b>Tomorrow's alert would say:</b>
+{{ preview }}</p>{% endif %}</div></section>
+<div>
+<section class="section"><header><h2>Send to a party</h2></header><div class="body"><form method="post" action="{{ url_for('notify.party') }}">{{ hidden() }}<div class="fields">
+<div class="wide"><label>Party</label><select name="party_id" required><option value="">Choose…</option>{% for p in parties %}<option value="{{ p.id }}">{{ p.name }}{% if p.email %} ✉{% endif %}{% if p.mobile %} 📱{% endif %}</option>{% endfor %}</select></div>
+<div><label>Send</label><select name="channel"><option value="email">Statement PDF by e-mail</option><option value="sms">Balance by SMS</option></select></div>
+<div><label>Statement from</label><input type="date" name="start" value="{{ (today.replace(day=1)).isoformat() }}"></div></div><p><button class="btn">Send</button></p></form></div></section>
+<section class="section"><header><h2>Test</h2></header><div class="body"><form method="post" action="{{ url_for('notify.test') }}" class="formrow">{{ hidden() }}
+<div><label>Channel</label><select name="channel"><option value="email">E-mail</option><option value="sms">SMS</option></select></div><div><label>To</label><input name="to" required placeholder="e-mail or mobile"></div><div style="flex:0"><button class="btn secondary">Send test</button></div></form></div></section></div></div>
+<section class="section"><header><h2>Sent messages</h2></header><div class="body flush tablewrap"><table><thead><tr><th>When</th><th>How</th><th>To</th><th>What</th><th>Result</th></tr></thead><tbody>
+{% for l in log %}<tr><td>{{ l.at.strftime('%d %b %I:%M %p') }}</td><td>{{ l.channel }}</td><td>{{ l.to_addr }}</td><td><small>{{ l.subject or l.body[:80] }}</small></td><td>{% if l.ok %}<span class="chip go">sent</span>{% else %}<span class="chip stop" title="{{ l.error }}">failed</span><br><small>{{ l.error[:80] }}</small>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="empty">Nothing sent yet.</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

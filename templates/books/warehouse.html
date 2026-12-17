@@ -1,0 +1,77 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, void with context %}{% from "_head.html" import head %}{% block title %}Warehouse{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+{% set active_locs = locs|selectattr('active')|list %}
+<div class="pagehead">{{ head('oil', '--c-lube', 'Warehouse', 'Filters, AdBlue, spares, uniforms — what is in stock and where it is kept. (Lube has its own notebook.)') }}
+<div class="btnrow"><a class="btn secondary" href="{{ url_for('store.stock_xlsx') }}">Stock Excel</a><a class="btn secondary" href="{{ url_for('purchases.new_bill') }}">+ Purchase bill</a></div></div>
+<div class="stats"><div><b>{{ items|selectattr('active')|list|length }}</b><span>Items</span></div><div><b>{{ value|inr }}</b><span>Stock value (purchase rate)</span></div>
+<div><b class="{% if low %}neg{% endif %}">{{ low|length }}</b><span>At or below minimum</span></div><div><b>{{ active_locs|length }}</b><span>Places</span></div></div>
+{% if low %}<div class="notice"><b>Order soon</b><ul>{% for i in low %}<li>{{ i.name }}: {{ i.stock|qty }} {{ i.unit }} left (minimum {{ i.min_stock|qty }})</li>{% endfor %}</ul></div>{% endif %}
+{% if not active_locs %}<div class="notice">First add a place where stock is kept (e.g. Store room) — <a href="#places">Places</a>.</div>{% endif %}
+
+<div class="split">
+<section class="section" style="--sc:var(--c-lube)"><header><h2>Stock</h2><input type="search" placeholder="Find item" data-filter="#st" style="max-width:200px"></header>
+<div class="body flush tablewrap"><table id="st"><thead><tr><th>Item</th><th class="num">In stock</th><th>Where</th><th class="num">Value</th></tr></thead><tbody>
+{% for i in items if i.active %}<tr><td><b>{{ i.name }}</b><br><small>{{ i.category }} · ₹{{ i.purchase_rate }}/{{ i.unit }}{% if i.sale_rate %} · sells ₹{{ i.sale_rate }}{% endif %}</small></td>
+<td class="num"><b class="{% if i.low %}neg{% endif %}">{{ i.stock|qty }}</b> {{ i.unit }}{% if i.min_stock %}<div class="meter" style="--mc:{{ 'var(--stop)' if i.low else 'var(--go)' }};margin-top:4px"><i style="width:{{ [100, (i.stock / (i.min_stock * 3) * 100)|round]|min if i.min_stock else 100 }}%"></i></div>{% endif %}</td>
+<td><small>{% for l in locs if i.at.get(l.id) %}{{ l.name }}: {{ i.at[l.id]|qty }}{{ '; ' if not loop.last }}{% else %}—{% endfor %}</small></td>
+<td class="num">{{ i.value|inr }}</td></tr>
+{% else %}<tr><td colspan="4" class="empty">No items yet — add one below.</td></tr>{% endfor %}</tbody></table></div>
+<details class="add"><summary>Add an item</summary><div class="body"><form method="post" action="{{ url_for('store.save_item') }}">{{ hidden() }}<div class="fields">
+<div><label>Name</label><input name="name" required></div><div><label>Category</label><select name="category">{% for c in CATS %}<option>{{ c }}</option>{% endfor %}</select></div>
+<div><label>Unit</label><input name="unit" value="pcs"></div><div><label>HSN</label><input name="hsn"></div><div><label>GST %</label><input name="gst_rate" value="18"></div>
+<div><label>Purchase rate (₹)</label><input name="purchase_rate" inputmode="decimal" value="0"></div><div><label>Selling rate (₹)</label><input name="sale_rate" inputmode="decimal" value="0"></div>
+<div><label>Minimum stock (alert)</label><input name="min_stock" inputmode="decimal" value="0"></div>
+<div><label>Opening stock</label><input name="opening" inputmode="decimal" value="0"></div>
+<div><label>Kept at</label><select name="location_id">{% for l in active_locs %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}</select></div></div>
+<p><button class="btn">Add item</button></p></form></div></details>
+<details class="add"><summary>Edit an item</summary><div class="body flush tablewrap"><table><tbody>
+{% for i in items %}<tr class="{% if not i.active %}void{% endif %}"><td>{{ i.name }}</td><td class="actions keep"><details class="void"><summary style="color:inherit">Edit</summary>
+<form method="post" action="{{ url_for('store.save_item') }}">{{ hidden() }}<input type="hidden" name="id" value="{{ i.id }}">
+<label>Name</label><input name="name" value="{{ i.name }}"><label>Category</label><select name="category">{% for c in CATS %}<option {{ 'selected' if c == i.category }}>{{ c }}</option>{% endfor %}</select>
+<label>Unit</label><input name="unit" value="{{ i.unit }}"><label>HSN</label><input name="hsn" value="{{ i.hsn }}"><label>GST %</label><input name="gst_rate" value="{{ i.gst_rate }}">
+<label>Purchase rate</label><input name="purchase_rate" value="{{ i.purchase_rate }}"><label>Selling rate</label><input name="sale_rate" value="{{ i.sale_rate }}">
+<label>Minimum stock</label><input name="min_stock" value="{{ i.min_stock }}"><label>Status</label><select name="active"><option value="1">Active</option><option value="0" {{ 'selected' if not i.active }}>Hidden</option></select>
+<button class="btn small">Save</button></form></details></td></tr>{% endfor %}</tbody></table></div></details>
+</section>
+
+<div>
+<section class="section" style="--sc:var(--c-lube)"><header><h2>Stock in / out</h2></header><div class="body">
+<form method="post" action="{{ url_for('store.move') }}" data-store>{{ hidden() }}
+<div class="fields">
+<div class="wide"><label>What happened</label><select name="kind" data-kind><option value="issue">Issued / used at the pump</option><option value="sale">Sold to a customer</option><option value="purchase">Arrived (without a bill)</option><option value="transfer">Moved to another place</option><option value="count">Counted on the shelf</option><option value="return">Returned to stock</option></select></div>
+<div class="wide"><label>Item</label><select name="item_id" required>{% for i in items if i.active %}<option value="{{ i.id }}" data-rate="{{ i.sale_rate }}">{{ i.name }} ({{ i.stock|qty }} {{ i.unit }})</option>{% endfor %}</select></div>
+<div><label>Place</label><select name="location_id">{% for l in active_locs %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}</select></div>
+<div data-for="transfer"><label>Move to</label><select name="to_location_id">{% for l in active_locs %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}</select></div>
+<div><label data-qlabel>Quantity</label><input name="qty" inputmode="decimal" required></div>
+<div data-for="sale purchase return"><label>Rate (₹)</label><input name="rate" inputmode="decimal" placeholder="item's rate"></div>
+<div data-for="sale"><label>Paid by</label><select name="pay_mode" data-mode>{% for m, h in OUT_MODES.items() %}<option value="{{ m }}" title="{{ h }}" {{ 'selected' if m == 'Counter cash' }}>{{ m }}</option>{% endfor %}</select></div>
+<div data-for="sale" data-credit hidden><label>Party</label><select name="party_id"><option value="">Choose…</option>{% for p in parties %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+<div data-for="issue sale"><label>Given to</label><input name="issued_to" placeholder="person / vehicle"></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
+<div class="wide"><label>Remarks</label><input name="remarks"></div></div>
+<p class="hint" data-hint></p><p><button class="btn">Save</button></p></form></div></section>
+
+<section class="section" id="places"><header><h2>Places</h2></header><div class="body flush tablewrap"><table><tbody>
+{% for l in locs %}<tr class="{% if not l.active %}void{% endif %}"><td>{{ l.name }}</td><td class="actions keep"><details class="void"><summary style="color:inherit">Edit</summary>
+<form method="post" action="{{ url_for('store.save_location') }}">{{ hidden() }}<input type="hidden" name="id" value="{{ l.id }}"><label>Name</label><input name="name" value="{{ l.name }}">
+<label>Status</label><select name="active"><option value="1">Active</option><option value="0" {{ 'selected' if not l.active }}>Hidden</option></select><button class="btn small">Save</button></form></details></td></tr>
+{% else %}<tr><td class="empty">No places yet.</td></tr>{% endfor %}</tbody></table></div>
+<details class="add" {% if not locs %}open{% endif %}><summary>Add a place</summary><div class="body"><form method="post" action="{{ url_for('store.save_location') }}" class="formrow">{{ hidden() }}
+<div><label>Name</label><input name="name" placeholder="Store room" required></div><div style="flex:0"><button class="btn">Add</button></div></form></div></details></section>
+</div></div>
+
+<section class="section"><header><h2>Movements</h2>
+<form class="formrow noprint" method="get"><div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div><div style="flex:0"><button class="btn secondary">Show</button></div></form></header>
+<div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Item</th><th>Place</th><th>What</th><th class="num">Qty</th><th class="num">Amount</th><th>Details</th><th></th></tr></thead><tbody>
+{% for m in moves %}<tr class="{% if m.voided %}void{% endif %}"><td>{{ m.business_date|d }}</td><td>{{ m.item }}</td><td>{{ m.loc }}</td><td>{{ KIND[m.kind] }}</td>
+<td class="num {{ 'neg' if m.qty < 0 else 'pos' }}">{{ '+' if m.qty > 0 }}{{ m.qty|qty }}</td><td class="num">{{ m.amount|inr if m.amount else '' }}</td>
+<td><small>{{ m.pay_mode or '' }} {{ m.issued_to }} {{ m.remarks }} · {{ m.created_by }}{% if m.voided %} · cancelled: {{ m.void_reason }}{% endif %}</small></td>
+<td class="actions keep">{% if not m.voided and not m.purchase_bill_id and can('cancel_entries') %}{{ void(url_for('store.void_move', mid=m.id)) }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="8" class="empty">Nothing in these dates.</td></tr>{% endfor %}</tbody></table></div></section>
+<script>(function(){var f=document.querySelector('[data-store]'),k=f.querySelector('[data-kind]'),m=f.querySelector('[data-mode]'),h=f.querySelector('[data-hint]');
+var H={issue:'Takes stock out — used at the pump.',sale:'Takes stock out. Counter cash adds to today\'s Daily Closing cash; Credit goes on the party\'s account.',purchase:'Adds stock. For stock that came with a bill, use Purchase bill instead.',transfer:'Moves stock between places. The total does not change.',count:'Write what is on the shelf. The difference is recorded as a count.',return:'Adds stock back.'};
+function up(){var v=k.value;f.querySelectorAll('[data-for]').forEach(function(el){el.hidden=el.dataset.for.split(' ').indexOf(v)<0});
+f.querySelector('[data-credit]').hidden=!(v==='sale'&&m.value==='Credit');f.querySelector('[data-qlabel]').textContent=v==='count'?'Counted on the shelf':'Quantity';h.textContent=H[v]}
+k.addEventListener('change',up);m.addEventListener('change',up);up();})();</script>
+{% endblock %}

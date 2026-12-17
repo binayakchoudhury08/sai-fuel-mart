@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}Hand loans{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('rupee', '--c-accounts', 'Hand loans', 'Money lent to or borrowed from people, outside the party accounts.') }}</div>
+<div class="stats"><div><b class="neg">{{ owed_to_us|inr }}</b><span>People owe the pump</span></div><div><b>{{ we_owe|inr }}</b><span>The pump owes people</span></div>
+<div><b class="{% if late %}neg{% endif %}">{{ late|length }}</b><span>Past the return date</span></div></div>
+<div class="split">
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>People</h2></header><div class="body flush tablewrap"><table><thead><tr><th>Name</th><th class="num">Balance</th><th>Return by</th><th>Last entry</th></tr></thead><tbody>
+{% for r in rows %}<tr class="{% if not r.active %}void{% endif %}"><td><a href="{{ url_for('loans.person', lid=r.id) }}"><b>{{ r.name }}</b></a>{% if r.mobile %}<br><small>{{ r.mobile }}</small>{% endif %}</td>
+<td class="num">{% if r.balance > 0 %}<b class="neg">{{ r.balance|inr }}</b><br><small>owes us</small>{% elif r.balance < 0 %}<b>{{ (-r.balance)|inr }}</b><br><small>we owe</small>{% else %}<span class="chip go">settled</span>{% endif %}</td>
+<td>{% if r.due_on and r.balance != 0 %}<span class="chip {{ 'stop' if r.due_on < today else 'warn' }}">{{ r.due_on|d }}</span>{% else %}—{% endif %}</td><td>{{ r.last_on|d if r.last_on else '—' }}</td></tr>
+{% else %}<tr><td colspan="4" class="empty">No hand loans yet.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>New entry</h2></header><div class="body">
+<form method="post" action="{{ url_for('loans.entry') }}">{{ hidden(url_for('loans.index')) }}<div class="fields">
+<div class="wide"><label>Person</label><select name="loan_id" data-pick><option value="">New person…</option>{% for r in rows if r.active %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
+<div data-new><label>Name</label><input name="name"></div><div data-new><label>Mobile</label><input name="mobile" inputmode="tel"></div>
+<div class="wide"><label>What happened</label><select name="kind">{% for k, v in KIND.items() %}<option value="{{ k }}">{{ v[0] }} — {{ v[1] }}</option>{% endfor %}</select></div>
+<div><label>Amount (₹)</label><input name="amount" inputmode="decimal" required></div>
+<div><label>Money from / into</label><select name="pay_mode">{% for m in MODES %}<option>{{ m }}</option>{% endfor %}</select></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
+<div><label>Return by (optional)</label><input type="date" name="due_date"></div>
+<div class="wide"><label>Remarks</label><input name="remarks"></div></div>
+<p class="hint">Counter cash moves today's Daily Closing cash: Given and Repaid take it out, Returned and Taken put it in.</p>
+<p><button class="btn">Save</button></p></form></div></section></div>
+<section class="section"><header><h2>Recent entries</h2></header><div class="body flush tablewrap"><table><tbody>
+{% for t in recent %}<tr class="{% if t.voided %}void{% endif %}"><td>{{ t.business_date|d }}</td><td><a href="{{ url_for('loans.person', lid=t.loan_id) }}">{{ t.name }}</a></td><td>{{ KIND[t.kind][0] }}</td><td>{{ t.pay_mode }}</td><td class="num {{ 'neg' if KIND[t.kind][2] < 0 else 'pos' }}">{{ t.amount|inr }}</td></tr>
+{% else %}<tr><td class="empty">Nothing yet.</td></tr>{% endfor %}</tbody></table></div></section>
+<script>(function(){var s=document.querySelector('[data-pick]');function up(){document.querySelectorAll('[data-new]').forEach(function(e){e.hidden=!!s.value})}s.addEventListener('change',up);up()})();</script>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}E-way bill {{ e.doc_no }}{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('log', '--c-tanks', 'E-way bill ' ~ e.doc_no, e.status|capitalize) }}</div>
+<div class="split">
+<section class="section" style="--sc:var(--c-tanks)"><header><h2>Details</h2></header><div class="body"><form method="post">{{ hidden() }}<div class="fields">
+<div><label>Supply</label><select name="supply_type"><option value="O">Outward (we send)</option><option value="I" {{ 'selected' if e.supply_type == 'I' }}>Inward (we receive)</option></select></div>
+<div><label>Document</label><select name="doc_type">{% for k, v in [('INV','Tax invoice'),('BIL','Bill of supply'),('CHL','Delivery challan')] %}<option value="{{ k }}" {{ 'selected' if e.doc_type == k }}>{{ v }}</option>{% endfor %}</select></div>
+<div><label>Document no.</label><input name="doc_no" value="{{ e.doc_no }}" maxlength="16" required></div><div><label>Date</label><input type="date" name="doc_date" value="{{ e.doc_date.isoformat() }}"></div>
+<div><label>Customer</label><input name="to_name" value="{{ e.to_name }}"></div><div><label>GSTIN (URP if none)</label><input name="to_gstin" value="{{ e.to_gstin }}"></div>
+<div class="wide"><label>Address</label><input name="to_address" value="{{ e.to_address }}"></div>
+<div><label>Place</label><input name="to_place" value="{{ e.to_place }}"></div><div><label>PIN code</label><input name="to_pincode" value="{{ e.to_pincode }}" maxlength="6"></div>
+<div><label>State</label><select name="to_state"><option value="">Choose…</option>{% for c, n in STATES.items() %}<option value="{{ c }}" {{ 'selected' if c == e.to_state }}>{{ c }} – {{ n }}</option>{% endfor %}</select></div>
+<div><label>Item</label><input name="item_name" value="{{ e.item_name }}"></div><div><label>HSN</label><input name="hsn" value="{{ e.hsn }}" inputmode="numeric"></div>
+<div><label>Quantity</label><input name="qty" value="{{ e.qty }}"></div><div><label>Unit</label><select name="unit">{% for u in ['LTR','KLR','NOS','KGS'] %}<option {{ 'selected' if u == e.unit }}>{{ u }}</option>{% endfor %}</select></div>
+<div><label>Taxable value (₹)</label><input name="taxable" value="{{ e.taxable }}"></div><div><label>GST % (0 for fuel)</label><input name="gst_rate" value="{{ e.gst_rate }}"></div>
+<div><label>Tax type</label><select name="igst"><option value="0">CGST + SGST</option><option value="1" {{ 'selected' if e.igst }}>IGST</option></select></div>
+<div><label>Vehicle no.</label><input name="vehicle_no" value="{{ e.vehicle_no }}"></div><div><label>Distance (km)</label><input name="distance_km" value="{{ e.distance_km }}"></div>
+<div><label>Transporter</label><input name="transporter" value="{{ e.transporter }}"></div><div><label>Transporter ID</label><input name="transporter_id" value="{{ e.transporter_id }}"></div></div>
+<p><button class="btn">Save draft</button></p></form></div></section>
+<section class="section"><header><h2>After generating on the portal</h2></header><div class="body"><form method="post">{{ hidden() }}<input type="hidden" name="action" value="status"><div class="fields">
+<div><label>EWB number</label><input name="ewb_no" value="{{ e.ewb_no }}"></div><div><label>Valid until</label><input type="date" name="valid_until" value="{{ e.valid_until.date().isoformat() if e.valid_until else '' }}"></div>
+<div><label>Status</label><select name="status">{% for s in ['draft','generated','cancelled'] %}<option {{ 'selected' if s == e.status }}>{{ s }}</option>{% endfor %}</select></div></div>
+<p><button class="btn small">Save</button></p></form></div></section></div>
+{% endblock %}

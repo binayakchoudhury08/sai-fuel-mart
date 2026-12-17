@@ -12,6 +12,7 @@
 {% for m, a in t.pay_by_mode.items() if a %}<tr><td>Party payments – {{ m }}{% if m not in ('Cash','UPI at pump') %} (not in drawer){% endif %}</td><td class="num">{% if m in ('Cash','UPI at pump') %}+{% endif %}{{ a|inr }}</td></tr>{% endfor %}
 <tr><td>Less expenses from counter</td><td class="num">−{{ t.exp_counter|inr }}</td></tr>
 <tr><td>Less staff paid from counter</td><td class="num">−{{ t.staff_cash|inr }}</td></tr>
+{% for x in t.other_lines %}<tr><td>{{ x.label }}</td><td class="num">{{ '+' if x.amount > 0 else '−' }}{{ (x.amount|abs)|inr }}</td></tr>{% endfor %}
 <tr><td><b>Cash expected</b></td><td class="num"><b>{{ t.expected_cash|inr }}</b></td></tr><tr><td><b>Cash counted</b></td><td class="num"><b>{{ t.counted_cash|inr if t.counted_cash is not none else '—' }}</b></td></tr>
 <tr><td><b>Short (−) / Excess (+)</b></td><td class="num"><b>{{ t.difference|inr if t.difference is not none else '—' }}</b></td></tr></table>
 {% if t.party_rows %}<h2>Credit &amp; payments</h2><table><tr><th>Party</th><th>Type</th><th>Vehicle / Challan</th><th class="num">Debit</th><th class="num">Credit</th></tr>

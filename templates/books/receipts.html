@@ -1,0 +1,64 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, csrf with context %}{% from "_head.html" import head %}{% block title %}Transport receipts{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+{% set here = request.full_path %}
+<div class="pagehead">{{ head('truck', '--c-transport', 'Credit transport receipts', 'Receive money from transporters. Every receipt also shows in Daily Closing → Payments received.') }}
+<div class="btnrow"><a class="btn secondary" href="{{ url_for('transport.index') }}">Credit transport</a><a class="btn secondary" href="{{ url_for('reports.outstanding') }}">Outstanding report</a></div></div>
+<div class="stats"><div><b class="neg">{{ total_due|inr }}</b><span>Total to receive</span></div>
+<div><b class="{% if total_over > 0 %}neg{% endif %}">{{ total_over|inr }}</b><span>Past free credit days</span></div>
+<div><b>{{ total_int|inr }}</b><span>Interest built up (not yet charged)</span></div>
+<div><b class="pos">{{ received|inr }}</b><span>Received {{ start|d }} – {{ end|d }}</span></div></div>
+
+<div class="split">
+<section class="section" style="--sc:var(--c-transport)" id="receive"><header><h2><span class="n">₹</span>Receive payment</h2></header><div class="body">
+<form method="post" action="{{ url_for('parties.add_txn_any') }}" data-recv>{{ hidden(url_for('receipts.index') ~ '#recent') }}<input type="hidden" name="kind" value="payment">
+<div class="fields">
+<div class="wide"><label>Transporter / party</label><select name="party" required data-party><option value="">Choose…</option>
+{% for p in parties|sort(attribute='name') if p.active %}<option value="{{ p.id }}" data-bal="{{ p.balance }}" data-over="{{ p.overdue }}" {{ 'selected' if p.id == sel }}>{{ p.name }} — {{ p.balance|inr }}</option>{% endfor %}</select></div>
+<div><label>Amount received (₹)</label><input name="amount" inputmode="decimal" required class="big"></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
+<div><label>How</label><select name="pay_mode">{% for m, h in PAY_MODES.items() %}<option value="{{ m }}" title="{{ h }}">{{ m }}</option>{% endfor %}</select></div>
+<div><label>UTR / cheque no.</label><input name="reference"></div>
+<div><label>For</label><select name="pay_for"><option value="">—</option><option>Fuel</option><option>Lube</option><option>Fuel + Lube</option></select></div>
+<div><label>Remarks</label><input name="remarks"></div>
+</div>
+<p data-recv-info class="hint" style="font-size:.95rem"></p>
+<p class="btnrow" style="margin-top:10px"><button class="btn">Save receipt</button><label class="check"><input type="checkbox" name="print_receipt" value="1"> Open receipt after saving</label></p>
+<p class="hint">Cash and “UPI at pump” go into today's drawer in Daily Closing. Bank transfers and cheques do not.{% if ns.sms or ns.email %} The party gets an SMS / e-mail if that is switched on in SMS &amp; e-mail.{% endif %}</p>
+</form></div></section>
+
+<section class="section" style="--sc:var(--c-transport)"><header><h2>Received by mode</h2></header><div class="body">
+<form class="formrow noprint" method="get" style="margin-bottom:10px"><div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div><div style="flex:0"><button class="btn secondary">Show</button></div></form>
+<dl class="kv">{% for m, a in by_mode.items() %}<dt>{{ m }}</dt><dd>{{ a|inr }}</dd>{% else %}<dt>—</dt><dd>Nothing received in these dates.</dd>{% endfor %}<dt><b>Total</b></dt><dd><b>{{ received|inr }}</b></dd></dl>
+{% if can('adjustments') %}<details class="add" style="margin-top:14px"><summary>Charge interest to everybody overdue</summary><div class="body">
+<form method="post" action="{{ url_for('receipts.post_interest_all') }}" data-confirm="Add interest to every party with an interest rate, up to this date?">{{ hidden() }}
+<div class="formrow"><div><label>Up to</label><input type="date" name="upto" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div><div style="flex:0"><button class="btn">Charge interest</button></div></div>
+<p class="hint">Only parties with an interest rate are charged, only for days after their free credit days, and never twice for the same day.</p></form></div></details>{% endif %}
+</div></section></div>
+
+<section class="section" style="--sc:var(--c-transport)"><header><h2>Who owes</h2>
+<nav class="btnrow">{% for k, l in [('due','Owe money'),('overdue','Overdue'),('all','Everyone')] %}<a class="btn small {{ '' if show == k else 'secondary' }}" href="?{{ dict(request.args.to_dict(), show=k)|urlencode }}">{{ l }}</a>{% endfor %}</nav>
+<input type="search" placeholder="Find party" data-filter="#owe" style="max-width:200px"></header>
+<div class="body flush tablewrap"><table id="owe"><thead><tr><th>Party</th><th class="num">Balance</th><th class="num">Overdue</th><th>Oldest</th><th>Terms</th><th class="num">Interest built up</th><th>Last paid</th><th></th></tr></thead><tbody>
+{% for p in listed %}<tr><td><a href="{{ url_for('parties.detail', pid=p.id) }}"><b>{{ p.name }}</b></a>{% if p.mobile %}<br><small>{{ p.mobile }}</small>{% endif %}</td>
+<td class="num"><b class="{% if p.balance > 0 %}neg{% elif p.balance < 0 %}pos{% endif %}">{{ p.balance|inr }}</b>{% if p.credit_limit and p.balance > p.credit_limit %}<br><span class="chip stop">over limit {{ p.credit_limit|inr }}</span>{% endif %}</td>
+<td class="num">{% if p.overdue > 0 %}<span class="neg">{{ p.overdue|inr }}</span>{% else %}—{% endif %}</td>
+<td>{% if p.oldest_days > 0 %}<span class="chip {{ 'stop' if p.oldest_days > 30 else 'warn' }}">{{ p.oldest_days }} days late</span>{% elif p.balance > 0 %}<span class="chip go">within terms</span>{% endif %}</td>
+<td><small>{{ p.free_days }} days free{% if p.interest_rate > 0 %} · {{ p.interest_rate }}% p.a.{% else %} · no interest{% endif %}</small></td>
+<td class="num">{{ p.interest_now|inr if p.interest_now else '—' }}</td><td>{{ p.last_payment|d if p.last_payment else '—' }}</td>
+<td class="actions keep"><a class="btn small secondary" href="{{ url_for('receipts.index', party=p.id) }}#receive">Receive</a> <a class="btn small secondary" href="{{ url_for('receipts.party', pid=p.id) }}">Overdue &amp; interest</a></td></tr>
+{% else %}<tr><td colspan="8" class="empty">Nobody here.</td></tr>{% endfor %}</tbody></table></div></section>
+
+<section class="section" id="recent"><header><h2>Receipts {{ start|d }} – {{ end|d }}</h2></header>
+<div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Receipt</th><th>Party</th><th>How</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+{% for r in recs %}<tr class="{% if r.voided %}void{% endif %}"><td>{{ r.business_date|d }}</td><td>{{ r.receipt_no }}</td><td>{{ r.party_name }}</td><td>{{ r.pay_mode }}{% if r.reference %}<br><small>{{ r.reference }}</small>{% endif %}</td><td class="num"><b>{{ r.credit|inr }}</b></td>
+<td class="actions keep">{% if not r.voided %}<a class="btn small secondary" href="{{ url_for('parties.receipt', tid=r.id) }}">Receipt</a>
+{% if links[r.id] %}<a class="btn small secondary" href="{{ links[r.id] }}" target="_blank" rel="noopener">WhatsApp</a>{% endif %}
+{% if ns.sms and r.mobile %}<form method="post" action="{{ url_for('receipts.send_receipt', tid=r.id) }}" style="display:inline">{{ csrf() }}<input type="hidden" name="_back" value="{{ here }}"><input type="hidden" name="channel" value="sms"><button class="btn small secondary">SMS</button></form>{% endif %}{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">No receipts in these dates.</td></tr>{% endfor %}</tbody></table></div></section>
+<script>(function(){var s=document.querySelector('[data-party]'),info=document.querySelector('[data-recv-info]'),amt=document.querySelector('[data-recv] [name=amount]');
+function f(n){return '₹'+(+n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function up(){var o=s.selectedOptions[0];if(!o||!o.value){info.textContent='';return}var b=+o.dataset.bal,ov=+o.dataset.over,a=+amt.value||0;
+info.innerHTML='Balance <b>'+f(b)+'</b>'+(ov>0?' · overdue <b style="color:var(--stop)">'+f(ov)+'</b>':'')+(a?' · after this receipt <b>'+f(b-a)+'</b>':'')}
+s.addEventListener('change',up);amt.addEventListener('input',up);up();})();</script>
+{% endblock %}

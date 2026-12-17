@@ -871,3 +871,389 @@ CREATE TABLE IF NOT EXISTS pump.fleet_key_changes (
     names     TEXT NOT NULL DEFAULT '',
     at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- ================================================================ v4.0: accounts & stock books
+-- party entries: bowser deliveries, tanker sales and interest are new kinds of debit
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'party_txns_kind_check'
+               AND pg_get_constraintdef(oid) NOT LIKE '%interest%') THEN
+        ALTER TABLE pump.party_txns DROP CONSTRAINT party_txns_kind_check;
+        ALTER TABLE pump.party_txns ADD CONSTRAINT party_txns_kind_check CHECK (kind IN
+            ('opening','fuel','lube','cash_advance','payment','discount','adjustment','bowser','tanker_sale','interest'));
+    END IF;
+END $$;
+-- interest on credit: free days and yearly rate per party (0 = no interest)
+ALTER TABLE pump.parties ADD COLUMN IF NOT EXISTS interest_rate NUMERIC(6,2) NOT NULL DEFAULT 0;
+ALTER TABLE pump.parties ADD COLUMN IF NOT EXISTS free_days INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE pump.parties ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.parties ADD COLUMN IF NOT EXISTS state_code TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.parties ADD COLUMN IF NOT EXISTS pincode TEXT NOT NULL DEFAULT '';
+-- GST on lube
+ALTER TABLE pump.lube_products ADD COLUMN IF NOT EXISTS hsn TEXT NOT NULL DEFAULT '27101980';
+ALTER TABLE pump.lube_products ADD COLUMN IF NOT EXISTS gst_rate NUMERIC(5,2) NOT NULL DEFAULT 18;
+ALTER TABLE pump.lube_products ADD COLUMN IF NOT EXISTS purchase_rate NUMERIC(10,2) NOT NULL DEFAULT 0;
+-- VAT on fuel (state VAT; fuel is outside GST)
+ALTER TABLE pump.fuels ADD COLUMN IF NOT EXISTS vat_rate NUMERIC(6,2) NOT NULL DEFAULT 0;
+ALTER TABLE pump.fuels ADD COLUMN IF NOT EXISTS hsn TEXT NOT NULL DEFAULT '';
+
+-- rows that move counter cash are protected by the locked-day guard; other rows are not
+CREATE OR REPLACE FUNCTION pump.guard_counter_day() RETURNS trigger AS $$
+DECLARE d DATE; c BOOLEAN;
+BEGIN
+    IF TG_OP = 'DELETE' THEN d := OLD.business_date; c := OLD.counter; ELSE d := NEW.business_date; c := NEW.counter; END IF;
+    IF c AND EXISTS (SELECT 1 FROM pump.days WHERE business_date = d AND status = 'locked') THEN
+        RAISE EXCEPTION 'Day % is locked. Ask the owner to unlock it first.', d;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.counter AND
+       EXISTS (SELECT 1 FROM pump.days WHERE business_date = OLD.business_date AND status = 'locked') THEN
+        RAISE EXCEPTION 'Day % is locked. Ask the owner to unlock it first.', OLD.business_date;
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END; $$ LANGUAGE plpgsql;
+
+-- ---------------------------------------------------------------- vendors & purchase bill book
+CREATE TABLE IF NOT EXISTS pump.vendors (
+    id         SERIAL PRIMARY KEY,
+    name       TEXT NOT NULL,
+    kind       TEXT NOT NULL DEFAULT 'Supplier',   -- Oil company | Lube distributor | Supplier | Service
+    mobile     TEXT NOT NULL DEFAULT '',
+    email      TEXT NOT NULL DEFAULT '',
+    address    TEXT NOT NULL DEFAULT '',
+    gstin      TEXT NOT NULL DEFAULT '',
+    state_code TEXT NOT NULL DEFAULT '',
+    pay_days   INTEGER NOT NULL DEFAULT 0,          -- bill due after these many days (0 = on receipt)
+    active     BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS vendors_name_uniq ON pump.vendors (LOWER(TRIM(name)));
+
+CREATE TABLE IF NOT EXISTS pump.purchase_bills (
+    id            SERIAL PRIMARY KEY,
+    vendor_id     INTEGER NOT NULL REFERENCES pump.vendors(id),
+    business_date DATE NOT NULL,                     -- bill date
+    bill_no       TEXT NOT NULL DEFAULT '',
+    due_date      DATE,
+    lines         JSONB NOT NULL DEFAULT '[]'::jsonb, -- [{type, ref_id, name, hsn, qty, unit, rate, gst_rate, taxable, tax, total}]
+    taxable       NUMERIC(14,2) NOT NULL DEFAULT 0,
+    tax           NUMERIC(14,2) NOT NULL DEFAULT 0,
+    other         NUMERIC(14,2) NOT NULL DEFAULT 0,  -- freight, round off …
+    total         NUMERIC(14,2) NOT NULL DEFAULT 0,
+    igst          BOOLEAN NOT NULL DEFAULT FALSE,
+    fuel_receipt_id INTEGER REFERENCES pump.fuel_receipts(id),
+    remarks       TEXT NOT NULL DEFAULT '',
+    created_by    TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    voided        BOOLEAN NOT NULL DEFAULT FALSE,
+    void_reason   TEXT, voided_by TEXT, voided_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS purchase_bills_vendor_idx ON pump.purchase_bills (vendor_id, business_date);
+CREATE INDEX IF NOT EXISTS purchase_bills_date_idx ON pump.purchase_bills (business_date);
+ALTER TABLE pump.lube_moves ADD COLUMN IF NOT EXISTS purchase_bill_id INTEGER;
+
+-- vendor ledger: credit = we owe (bill), debit = we paid. Balance due = SUM(credit - debit)
+CREATE TABLE IF NOT EXISTS pump.vendor_txns (
+    id            SERIAL PRIMARY KEY,
+    vendor_id     INTEGER NOT NULL REFERENCES pump.vendors(id),
+    business_date DATE NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('opening','bill','payment','debit_note','adjustment')),
+    bill_id       INTEGER REFERENCES pump.purchase_bills(id),
+    debit         NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (debit >= 0),
+    credit        NUMERIC(14,2) NOT NULL DEFAULT 0 CHECK (credit >= 0),
+    pay_mode      TEXT,
+    reference     TEXT NOT NULL DEFAULT '',
+    remarks       TEXT NOT NULL DEFAULT '',
+    counter       BOOLEAN NOT NULL DEFAULT FALSE,    -- paid in cash from the counter (Daily Closing)
+    created_by    TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    voided        BOOLEAN NOT NULL DEFAULT FALSE,
+    void_reason   TEXT, voided_by TEXT, voided_at TIMESTAMPTZ,
+    CHECK (debit = 0 OR credit = 0)
+);
+CREATE INDEX IF NOT EXISTS vendor_txns_idx ON pump.vendor_txns (vendor_id, business_date, id);
+CREATE INDEX IF NOT EXISTS vendor_txns_date_idx ON pump.vendor_txns (business_date) WHERE counter;
+
+-- ---------------------------------------------------------------- warehouse (store items, not lube)
+CREATE TABLE IF NOT EXISTS pump.store_locations (
+    id     SERIAL PRIMARY KEY,
+    name   TEXT NOT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS store_locations_name_uniq ON pump.store_locations (LOWER(TRIM(name)));
+CREATE TABLE IF NOT EXISTS pump.store_items (
+    id            SERIAL PRIMARY KEY,
+    name          TEXT NOT NULL,
+    category      TEXT NOT NULL DEFAULT 'General',
+    unit          TEXT NOT NULL DEFAULT 'pcs',
+    hsn           TEXT NOT NULL DEFAULT '',
+    gst_rate      NUMERIC(5,2) NOT NULL DEFAULT 18,
+    purchase_rate NUMERIC(10,2) NOT NULL DEFAULT 0,
+    sale_rate     NUMERIC(10,2) NOT NULL DEFAULT 0,
+    min_stock     NUMERIC(12,2) NOT NULL DEFAULT 0,
+    active        BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS store_items_name_uniq ON pump.store_items (LOWER(TRIM(name)));
+-- stock at a location = SUM(qty); a transfer is two rows (− from, + to) sharing transfer_id
+CREATE TABLE IF NOT EXISTS pump.store_moves (
+    id            SERIAL PRIMARY KEY,
+    item_id       INTEGER NOT NULL REFERENCES pump.store_items(id),
+    location_id   INTEGER NOT NULL REFERENCES pump.store_locations(id),
+    business_date DATE NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('opening','purchase','issue','sale','transfer','count','return')),
+    qty           NUMERIC(12,2) NOT NULL,
+    rate          NUMERIC(10,2) NOT NULL DEFAULT 0,
+    amount        NUMERIC(14,2) NOT NULL DEFAULT 0,
+    purchase_bill_id INTEGER,
+    transfer_id   TEXT,
+    issued_to     TEXT NOT NULL DEFAULT '',
+    pay_mode      TEXT,
+    counter       BOOLEAN NOT NULL DEFAULT FALSE,    -- cash sale into the counter
+    remarks       TEXT NOT NULL DEFAULT '',
+    created_by    TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    voided        BOOLEAN NOT NULL DEFAULT FALSE,
+    void_reason   TEXT, voided_by TEXT, voided_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS store_moves_idx ON pump.store_moves (item_id, location_id);
+CREATE INDEX IF NOT EXISTS store_moves_date_idx ON pump.store_moves (business_date);
+
+-- ---------------------------------------------------------------- hand loans
+CREATE TABLE IF NOT EXISTS pump.hand_loans (
+    id         SERIAL PRIMARY KEY,
+    name       TEXT NOT NULL,
+    mobile     TEXT NOT NULL DEFAULT '',
+    note       TEXT NOT NULL DEFAULT '',
+    active     BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS hand_loans_name_uniq ON pump.hand_loans (LOWER(TRIM(name)));
+-- given/repaid = money out (they owe more / we owe less); returned/taken = money in. Balance = SUM(out − in): + they owe us
+CREATE TABLE IF NOT EXISTS pump.hand_loan_txns (
+    id            SERIAL PRIMARY KEY,
+    loan_id       INTEGER NOT NULL REFERENCES pump.hand_loans(id),
+    business_date DATE NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('given','returned','taken','repaid')),
+    amount        NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+    pay_mode      TEXT NOT NULL DEFAULT 'Counter cash',
+    counter       BOOLEAN NOT NULL DEFAULT TRUE,
+    due_date      DATE,
+    remarks       TEXT NOT NULL DEFAULT '',
+    created_by    TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    voided        BOOLEAN NOT NULL DEFAULT FALSE,
+    void_reason   TEXT, voided_by TEXT, voided_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS hand_loan_txns_idx ON pump.hand_loan_txns (loan_id, business_date);
+CREATE INDEX IF NOT EXISTS hand_loan_txns_date_idx ON pump.hand_loan_txns (business_date);
+
+-- ---------------------------------------------------------------- loyalty
+CREATE TABLE IF NOT EXISTS pump.loyalty_members (
+    id         SERIAL PRIMARY KEY,
+    card_no    TEXT NOT NULL UNIQUE,
+    name       TEXT NOT NULL,
+    mobile     TEXT NOT NULL DEFAULT '',
+    vehicle_no TEXT NOT NULL DEFAULT '',
+    active     BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS loyalty_members_mobile ON pump.loyalty_members (mobile) WHERE mobile <> '';
+CREATE TABLE IF NOT EXISTS pump.loyalty_txns (
+    id            SERIAL PRIMARY KEY,
+    member_id     INTEGER NOT NULL REFERENCES pump.loyalty_members(id),
+    business_date DATE NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('earn','redeem','adjust','expire')),
+    fuel_code     TEXT,
+    litres        NUMERIC(12,2) NOT NULL DEFAULT 0,
+    bill_amount   NUMERIC(14,2) NOT NULL DEFAULT 0,
+    points        NUMERIC(12,2) NOT NULL,             -- + earned, − redeemed
+    value         NUMERIC(14,2) NOT NULL DEFAULT 0,   -- ₹ given off on a redemption
+    counter       BOOLEAN NOT NULL DEFAULT FALSE,     -- the redemption came off counter cash
+    remarks       TEXT NOT NULL DEFAULT '',
+    created_by    TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    voided        BOOLEAN NOT NULL DEFAULT FALSE,
+    void_reason   TEXT, voided_by TEXT, voided_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS loyalty_txns_idx ON pump.loyalty_txns (member_id, business_date);
+CREATE INDEX IF NOT EXISTS loyalty_txns_date_idx ON pump.loyalty_txns (business_date);
+INSERT INTO pump.settings (key, value) VALUES
+    ('loyalty_points_per_litre', '1'), ('loyalty_point_value', '0.25'), ('loyalty_min_redeem', '100'),
+    ('loyalty_on', '1')
+ON CONFLICT (key) DO NOTHING;
+
+-- ---------------------------------------------------------------- bowser (mobile diesel tanker of the pump)
+CREATE TABLE IF NOT EXISTS pump.bowsers (
+    id          SERIAL PRIMARY KEY,
+    name        TEXT NOT NULL,
+    vehicle_no  TEXT NOT NULL DEFAULT '',
+    fuel_code   TEXT NOT NULL DEFAULT 'HSD' REFERENCES pump.fuels(code),
+    capacity_l  NUMERIC(12,2) NOT NULL DEFAULT 0,
+    driver      TEXT NOT NULL DEFAULT '',
+    active      BOOLEAN NOT NULL DEFAULT TRUE
+);
+-- fill = + litres (from a nozzle: already in the meter sale, so its value leaves the counter maths);
+-- delivery = − litres to a customer; dip = physical check (litres = measured; the gain/loss is the difference)
+CREATE TABLE IF NOT EXISTS pump.bowser_moves (
+    id            SERIAL PRIMARY KEY,
+    bowser_id     INTEGER NOT NULL REFERENCES pump.bowsers(id),
+    business_date DATE NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('opening','fill','delivery','dip')),
+    litres        NUMERIC(12,2) NOT NULL,
+    rate          NUMERIC(10,2) NOT NULL DEFAULT 0,
+    amount        NUMERIC(14,2) NOT NULL DEFAULT 0,
+    nozzle_id     INTEGER,
+    meter_start   NUMERIC(14,2),
+    meter_end     NUMERIC(14,2),
+    customer      TEXT NOT NULL DEFAULT '',
+    site          TEXT NOT NULL DEFAULT '',
+    party_id      INTEGER REFERENCES pump.parties(id),
+    party_txn_id  INTEGER REFERENCES pump.party_txns(id),
+    pay_mode      TEXT,                               -- Credit | Counter cash | Bank / UPI
+    counter       BOOLEAN NOT NULL DEFAULT FALSE,
+    book_litres   NUMERIC(12,2),                      -- dip: what the book said
+    remarks       TEXT NOT NULL DEFAULT '',
+    created_by    TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    voided        BOOLEAN NOT NULL DEFAULT FALSE,
+    void_reason   TEXT, voided_by TEXT, voided_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS bowser_moves_idx ON pump.bowser_moves (bowser_id, business_date, id);
+CREATE INDEX IF NOT EXISTS bowser_moves_date_idx ON pump.bowser_moves (business_date);
+
+-- ---------------------------------------------------------------- tanker sale (a load sold direct, tanks untouched)
+CREATE TABLE IF NOT EXISTS pump.tanker_sales (
+    id            SERIAL PRIMARY KEY,
+    business_date DATE NOT NULL,
+    bill_no       TEXT NOT NULL UNIQUE,
+    party_id      INTEGER REFERENCES pump.parties(id),
+    customer      TEXT NOT NULL DEFAULT '',
+    customer_gstin TEXT NOT NULL DEFAULT '',
+    customer_address TEXT NOT NULL DEFAULT '',
+    fuel_code     TEXT NOT NULL REFERENCES pump.fuels(code),
+    vehicle_no    TEXT NOT NULL DEFAULT '',
+    driver        TEXT NOT NULL DEFAULT '',
+    litres        NUMERIC(12,2) NOT NULL CHECK (litres > 0),   -- loaded / billed
+    delivered_l   NUMERIC(12,2),                                -- measured at the customer
+    density_load  NUMERIC(8,2), temp_load NUMERIC(6,2),
+    density_drop  NUMERIC(8,2), temp_drop NUMERIC(6,2),
+    rate          NUMERIC(10,2) NOT NULL,
+    freight       NUMERIC(14,2) NOT NULL DEFAULT 0,
+    amount        NUMERIC(14,2) NOT NULL,                       -- litres × rate + freight
+    cost_rate     NUMERIC(10,2) NOT NULL DEFAULT 0,             -- purchase rate per litre (for margin)
+    purchase_bill_id INTEGER REFERENCES pump.purchase_bills(id),
+    pay_mode      TEXT NOT NULL DEFAULT 'Credit',               -- Credit | Counter cash | Bank / UPI
+    counter       BOOLEAN NOT NULL DEFAULT FALSE,
+    party_txn_id  INTEGER REFERENCES pump.party_txns(id),
+    from_place    TEXT NOT NULL DEFAULT '', to_place TEXT NOT NULL DEFAULT '',
+    distance_km   INTEGER NOT NULL DEFAULT 0,
+    remarks       TEXT NOT NULL DEFAULT '',
+    created_by    TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    voided        BOOLEAN NOT NULL DEFAULT FALSE,
+    void_reason   TEXT, voided_by TEXT, voided_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS tanker_sales_date_idx ON pump.tanker_sales (business_date);
+
+-- ---------------------------------------------------------------- e-way bill register
+CREATE TABLE IF NOT EXISTS pump.eway_bills (
+    id            SERIAL PRIMARY KEY,
+    source        TEXT NOT NULL DEFAULT 'manual',               -- tanker_sale | purchase | manual
+    source_id     INTEGER,
+    doc_type      TEXT NOT NULL DEFAULT 'INV',
+    doc_no        TEXT NOT NULL,
+    doc_date      DATE NOT NULL,
+    supply_type   TEXT NOT NULL DEFAULT 'O',                    -- O outward | I inward
+    to_name       TEXT NOT NULL DEFAULT '', to_gstin TEXT NOT NULL DEFAULT 'URP',
+    to_address    TEXT NOT NULL DEFAULT '', to_place TEXT NOT NULL DEFAULT '',
+    to_pincode    TEXT NOT NULL DEFAULT '', to_state TEXT NOT NULL DEFAULT '',
+    item_name     TEXT NOT NULL DEFAULT '', hsn TEXT NOT NULL DEFAULT '',
+    qty           NUMERIC(12,2) NOT NULL DEFAULT 0, unit TEXT NOT NULL DEFAULT 'LTR',
+    taxable       NUMERIC(14,2) NOT NULL DEFAULT 0,
+    gst_rate      NUMERIC(5,2) NOT NULL DEFAULT 0,
+    igst          BOOLEAN NOT NULL DEFAULT FALSE,
+    total         NUMERIC(14,2) NOT NULL DEFAULT 0,
+    vehicle_no    TEXT NOT NULL DEFAULT '',
+    distance_km   INTEGER NOT NULL DEFAULT 0,
+    transporter   TEXT NOT NULL DEFAULT '', transporter_id TEXT NOT NULL DEFAULT '',
+    ewb_no        TEXT NOT NULL DEFAULT '',                     -- written back after generating on the portal
+    ewb_date      TIMESTAMPTZ, valid_until TIMESTAMPTZ,
+    status        TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','generated','cancelled')),
+    created_by    TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS eway_bills_date_idx ON pump.eway_bills (doc_date);
+
+-- ---------------------------------------------------------------- bank statements & POS settlement
+CREATE TABLE IF NOT EXISTS pump.bank_accounts (
+    id        SERIAL PRIMARY KEY,
+    name      TEXT NOT NULL,                     -- e.g. SBI current a/c
+    acc_last4 TEXT NOT NULL DEFAULT '',
+    active    BOOLEAN NOT NULL DEFAULT TRUE
+);
+CREATE TABLE IF NOT EXISTS pump.bank_uploads (
+    id         SERIAL PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES pump.bank_accounts(id),
+    file_name  TEXT NOT NULL DEFAULT '',
+    rows       INTEGER NOT NULL DEFAULT 0,
+    date_from  DATE, date_to DATE,
+    created_by TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+-- one statement line; match_kind says what it was matched to
+CREATE TABLE IF NOT EXISTS pump.bank_lines (
+    id          SERIAL PRIMARY KEY,
+    account_id  INTEGER NOT NULL REFERENCES pump.bank_accounts(id),
+    upload_id   INTEGER REFERENCES pump.bank_uploads(id),
+    txn_date    DATE NOT NULL,
+    narration   TEXT NOT NULL DEFAULT '',
+    reference   TEXT NOT NULL DEFAULT '',
+    debit       NUMERIC(14,2) NOT NULL DEFAULT 0,
+    credit      NUMERIC(14,2) NOT NULL DEFAULT 0,
+    balance     NUMERIC(16,2),
+    fingerprint TEXT NOT NULL,
+    match_kind  TEXT,            -- collection | party_payment | vendor_payment | cash_deposit | charges | other
+    match_ref   TEXT,            -- e.g. "2026-12-14:PhonePe", party_txn id, vendor_txn id
+    match_note  TEXT NOT NULL DEFAULT '',
+    matched_by  TEXT, matched_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS bank_lines_fp ON pump.bank_lines (account_id, fingerprint);
+CREATE INDEX IF NOT EXISTS bank_lines_date_idx ON pump.bank_lines (account_id, txn_date);
+-- which bank account each digital mode settles into, and after how many days
+ALTER TABLE pump.collection_modes ADD COLUMN IF NOT EXISTS settle_days INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE pump.collection_modes ADD COLUMN IF NOT EXISTS match_words TEXT NOT NULL DEFAULT '';
+
+-- ---------------------------------------------------------------- notifications (SMS / e-mail / WhatsApp)
+CREATE TABLE IF NOT EXISTS pump.notify_log (
+    id        BIGSERIAL PRIMARY KEY,
+    at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    channel   TEXT NOT NULL,               -- sms | email | whatsapp
+    to_addr   TEXT NOT NULL,
+    subject   TEXT NOT NULL DEFAULT '',
+    body      TEXT NOT NULL DEFAULT '',
+    event     TEXT NOT NULL DEFAULT '',
+    ok        BOOLEAN NOT NULL DEFAULT FALSE,
+    error     TEXT NOT NULL DEFAULT '',
+    by_user   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS notify_log_at_idx ON pump.notify_log (at DESC);
+INSERT INTO pump.settings (key, value) VALUES
+    ('notify_payment_receipt', 'whatsapp'), ('notify_low_stock', ''), ('notify_owner_email', ''),
+    ('notify_owner_mobile', ''), ('station_state_code', ''), ('station_pincode', ''), ('station_place', '')
+ON CONFLICT (key) DO NOTHING;
+
+-- ---------------------------------------------------------------- saved custom reports
+CREATE TABLE IF NOT EXISTS pump.saved_reports (
+    id         SERIAL PRIMARY KEY,
+    name       TEXT NOT NULL,
+    spec       JSONB NOT NULL,
+    created_by TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- ---------------------------------------------------------------- guards
+DO $$
+DECLARE t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['vendor_txns','store_moves','hand_loan_txns','loyalty_txns','bowser_moves','tanker_sales']
+    LOOP
+        EXECUTE format('DROP TRIGGER IF EXISTS %I ON pump.%I', t || '_counterguard', t);
+        EXECUTE format('CREATE TRIGGER %I BEFORE INSERT OR UPDATE OR DELETE ON pump.%I
+                        FOR EACH ROW EXECUTE FUNCTION pump.guard_counter_day()', t || '_counterguard', t);
+        EXECUTE format('DROP TRIGGER IF EXISTS %I ON pump.%I', t || '_nodelete', t);
+        EXECUTE format('CREATE TRIGGER %I BEFORE DELETE ON pump.%I
+                        FOR EACH ROW EXECUTE FUNCTION pump.forbid_change()', t || '_nodelete', t);
+    END LOOP;
+END $$;
+DROP TRIGGER IF EXISTS purchase_bills_nodelete ON pump.purchase_bills;
+CREATE TRIGGER purchase_bills_nodelete BEFORE DELETE ON pump.purchase_bills
+    FOR EACH ROW EXECUTE FUNCTION pump.forbid_change();

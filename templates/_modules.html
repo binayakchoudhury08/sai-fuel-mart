@@ -11,12 +11,14 @@
   ('admin.settings',   'cog',   'Settings',           'Station, prices, payments',   '--c-settings',  'setup',               'admin.settings'),
   ('reports.digital',  'wallet','Digital Collection', 'PhonePe, card, UPI…',         '--c-accounts',  'reports',             'reports.digital'),
   ('tally.index',      'chart', 'Tally Excel',        'Workbook, adjust, XML',       '--c-accounts',  'insights',            'tally.'),
+  ('books.index',      'wallet','Accounts & Stock',   'Purchases, vendors, bank, warehouse…', '--c-accounts', 'purchases|warehouse|hand_loans|loyalty|bowser|tanker_sales|bank|reports|payments', ('books.','purchases.','receipts.','store.','bowser.','tanker.','bank.','loans.','loyalty.','taxes.','custom.','notify.')),
 ] %}
 {% set EXTRA = [
   ('reports.insights', 'chart', 'Business Insights', 'Profit, variation, credit score','--c-reports', 'insights',            'reports.insights'),
   ('main.sales',       'log',   'Sales / Transactions','Every sale & slip',           '--c-closing',   'closing_enter|reports','main.sales'),
   ('messages.index',   'truck', 'Bill Message',      'Bill totals for a transporter','--c-transport', 'transport_enter|bills','messages.'),
   ('parties.index',    'wallet','Party Accounts',     'Balances & payments',         '--c-accounts',  'accounts_view',       'parties.'),
+  ('receipts.index',   'truck', 'Transport Receipts', 'Receive payments, overdue, interest','--c-transport','payments',          'receipts.'),
   ('staff.salary',     'rupee', 'Salary',             'Salary sheet',                '--c-staff',     'salary',              'staff.salary'),
   ('proofs.index',     'cam',   'Photo Proofs',       'Dip & nozzle proofs',         '--c-proofs',    '',                    'proofs.'),
   ('main.alerts',      'bell',  'Alerts',             'Things that need attention',  '--c-proofs',    '',                    'main.alerts'),

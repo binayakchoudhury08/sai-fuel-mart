@@ -1,0 +1,34 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, csrf, void with context %}{% from "_head.html" import head %}{% block title %}Bill {{ b.bill_no }}{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('log', '--c-accounts', 'Bill ' ~ b.bill_no, b.vendor_name ~ ' · ' ~ (b.business_date|d)) }}
+<div class="btnrow"><a class="btn secondary" href="{{ url_for('purchases.vendor', vid=b.vendor_id) }}">Vendor account</a>
+<button class="btn secondary" onclick="print()">Print</button></div></div>
+{% if b.voided %}<div class="flash error">Cancelled by {{ b.voided_by }}: {{ b.void_reason }}</div>{% endif %}
+<div class="stats"><div><b>{{ b.total|inr }}</b><span>Bill total</span></div><div><b>{{ b.tax|inr }}</b><span>{{ 'IGST' if b.igst else 'CGST + SGST' }}</span></div>
+<div><b class="{% if due > 0 %}neg{% else %}pos{% endif %}">{{ due|inr }}</b><span>{{ 'Still due' if due > 0 else 'Fully paid' }}</span></div>
+<div><b>{{ b.due_date|d if b.due_date else '—' }}</b><span>Due date</span></div></div>
+
+<div class="split">
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>Lines</h2></header><div class="body flush tablewrap"><table><thead><tr><th>Type</th><th>Item</th><th>HSN</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">GST %</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">Total</th></tr></thead><tbody>
+{% for ln in b.lines %}<tr><td><span class="chip">{{ TYPES.get(ln.type, ln.type) }}</span></td><td>{{ ln.name }}</td><td>{{ ln.hsn }}</td><td class="num">{{ ln.qty }} {{ ln.unit }}</td><td class="num">{{ ln.rate }}</td><td class="num">{{ ln.gst_rate }}</td><td class="num">{{ ln.taxable }}</td><td class="num">{{ ln.tax }}</td><td class="num"><b>{{ ln.total }}</b></td></tr>{% endfor %}
+{% if b.other %}<tr><td colspan="8">Freight / round off</td><td class="num">{{ b.other|inr }}</td></tr>{% endif %}
+<tr><td colspan="6"><b>Total</b></td><td class="num"><b>{{ b.taxable|inr }}</b></td><td class="num"><b>{{ b.tax|inr }}</b></td><td class="num"><b>{{ b.total|inr }}</b></td></tr></tbody></table></div>
+{% if b.remarks %}<div class="body"><small>{{ b.remarks }}</small></div>{% endif %}
+{% if rec %}<div class="body"><p class="hint" style="margin:0">⛽ Paid for the tanker receipt of {{ rec.business_date|d }}: {{ rec.received_qty_l|qty }} L {{ rec.fuel_code }} into {{ rec.tank }} (invoice {{ rec.invoice_no or '—' }}, invoice qty {{ rec.invoice_qty_l|qty }} L).</p></div>{% endif %}
+</section>
+
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>Payments</h2></header><div class="body flush tablewrap"><table><tbody>
+{% for t in txns if t.kind != 'bill' %}<tr class="{% if t.voided %}void{% endif %}"><td>{{ t.business_date|d }}</td><td>{{ t.pay_mode or t.kind }}{% if t.reference %}<br><small>{{ t.reference }}</small>{% endif %}</td><td class="num">{{ t.debit|inr }}</td></tr>
+{% else %}<tr><td class="empty">No payment made against this bill yet.</td></tr>{% endfor %}</tbody></table></div>
+{% if not b.voided and due > 0 %}<details class="add" open><summary>Pay this bill</summary><div class="body">
+<form method="post" action="{{ url_for('purchases.pay', vid=b.vendor_id) }}">{{ hidden(url_for('purchases.bill', bid=b.id)) }}<input type="hidden" name="bill_id" value="{{ b.id }}">
+<div class="fields"><div><label>Amount (₹)</label><input name="amount" inputmode="decimal" value="{{ due }}" required></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
+<div><label>How</label><select name="pay_mode">{% for m, h in MODES.items() %}<option value="{{ m }}" title="{{ h }}">{{ m }}</option>{% endfor %}</select></div>
+<div><label>UTR / cheque no.</label><input name="reference"></div></div>
+<p style="margin-top:10px"><button class="btn">Save payment</button></p></form></div></details>{% endif %}
+{% if not b.voided and can('cancel_entries') %}<div class="body">{{ void(url_for('purchases.void_bill', bid=b.id), label='Cancel bill', what='bill') }}
+<p class="hint">Cancelling takes its lube and store stock back out. Payments stay on the vendor's account.</p></div>{% endif %}
+</section></div>
+{% endblock %}

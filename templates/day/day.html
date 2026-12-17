@@ -274,6 +274,7 @@ tb.addEventListener("drop",function(e){var tr=e.target.closest("tr[data-pay]");i
     <span>Add party payments into drawer</span><span class="v">+{{ t.payments_drawer|inr }}</span>
     <span>Less expenses from counter</span><span class="v">−{{ t.exp_counter|inr }}</span>
     <span>Less staff paid from counter</span><span class="v">−{{ t.staff_cash|inr }}</span>
+    {% for x in t.other_lines %}<span><a href="{{ x.link }}" style="color:inherit">{{ x.label }}</a></span><span class="v">{{ '+' if x.amount > 0 else '−' }}{{ (x.amount|abs)|inr }}</span>{% endfor %}
   </div>
   {% set diff = t.difference %}
   <div class="led">

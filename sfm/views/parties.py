@@ -44,6 +44,7 @@ def _party_form():
         "address": clean(request.form.get("address"), 300),
         "gstin": clean(request.form.get("gstin"), 15).upper(),
         "credit_limit": to_dec(request.form.get("credit_limit"), "Credit limit"),
+        "email": clean(request.form.get("email"), 120),
     }
 
 
@@ -58,8 +59,8 @@ def new():
         cur.execute("SELECT id FROM parties WHERE LOWER(TRIM(name))=LOWER(TRIM(%s))", (f["name"],))
         if cur.fetchone():
             raise UserError(f"A party named '{f['name']}' already exists.")
-        cur.execute("""INSERT INTO parties (name, mobile, vehicles, address, gstin, credit_limit)
-                       VALUES (%(name)s,%(mobile)s,%(vehicles)s,%(address)s,%(gstin)s,%(credit_limit)s)
+        cur.execute("""INSERT INTO parties (name, mobile, vehicles, address, gstin, credit_limit, email)
+                       VALUES (%(name)s,%(mobile)s,%(vehicles)s,%(address)s,%(gstin)s,%(credit_limit)s,%(email)s)
                        RETURNING *""", f)
         p = cur.fetchone()
         if opening:
@@ -92,6 +93,7 @@ def edit(pid):
             raise UserError(f"Another party is already named '{f['name']}'.")
         cur.execute("""UPDATE parties SET name=%(name)s, mobile=%(mobile)s, vehicles=%(vehicles)s,
                        address=%(address)s, gstin=%(gstin)s, credit_limit=%(credit_limit)s, active=%(active)s,
+                       email=%(email)s,
                        discount_per_litre=COALESCE(%(dpl)s, discount_per_litre)
                        WHERE id=%(id)s RETURNING *""", f)
         audit(cur, "update", "party", pid, f"Edited party '{f['name']}'", before=old, after=cur.fetchone())
@@ -348,7 +350,15 @@ def add_txn(pid):
               + (f" via {t['pay_mode']} #{receipt}" if receipt else ""),
               after=t, business_date=d)
     if receipt:
-        flash(f"Payment of {inr(amount)} recorded. Receipt {receipt}.", "success")
+        sent = []
+        try:
+            from ..notify import auto_payment_receipt
+            with db.tx() as cur:
+                sent = auto_payment_receipt(cur, settings_map(cur), p, t, user)
+        except Exception:
+            sent = []
+        flash(f"Payment of {inr(amount)} recorded. Receipt {receipt}." + (f" Sent by {' and '.join(sent)}." if sent else ""),
+              "success")
         if request.form.get("print_receipt"):
             return redirect(url_for("parties.receipt", tid=t["id"]))
     else:

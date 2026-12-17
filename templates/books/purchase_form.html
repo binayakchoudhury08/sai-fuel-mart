@@ -1,0 +1,65 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}New purchase bill{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('log', '--c-accounts', 'New purchase bill', 'Type the bill as it is printed. Totals are worked out on the server when you save.') }}</div>
+{% if not vendors %}<div class="notice">Add a vendor first: <a href="{{ url_for('purchases.vendors') }}#add">Vendors → Add vendor</a>.</div>{% endif %}
+<form method="post" action="{{ url_for('purchases.save_bill') }}" id="billform">{{ hidden() }}
+<section class="section" style="--sc:var(--c-accounts)"><header><h2><span class="n">1</span>Bill</h2></header><div class="body"><div class="fields">
+  <div><label>Vendor</label><select name="vendor_id" required><option value="">Choose…</option>{% for v in vendors %}<option value="{{ v.id }}" data-state="{{ v.state_code }}" {{ 'selected' if v.id == vid }}>{{ v.name }}</option>{% endfor %}</select></div>
+  <div><label>Bill no.</label><input name="bill_no" required maxlength="40"></div>
+  <div><label>Bill date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}" required></div>
+  <div><label>Tax</label><select name="igst"><option value="0">CGST + SGST (same state)</option><option value="1">IGST (other state)</option></select></div>
+</div></div></section>
+
+<section class="section" style="--sc:var(--c-accounts)"><header><h2><span class="n">2</span>What was bought</h2></header><div class="body">
+<table class="lines-ed" id="lines"><thead><tr><th style="width:150px">Type</th><th>Item</th><th style="width:90px">Qty</th><th style="width:110px">Rate (₹, before GST)</th><th style="width:80px">GST %</th><th style="width:120px" class="num">Line total</th><th></th></tr></thead><tbody></tbody></table>
+<p class="btnrow"><button type="button" class="btn secondary small" data-addline>+ Add line</button></p>
+<div class="fields" style="margin-top:8px">
+  <div data-showfor="store"><label>Store items go to</label><select name="location_id">{% for l in locs %}<option value="{{ l.id }}">{{ l.name }}</option>{% else %}<option value="">Add a location in Warehouse first</option>{% endfor %}</select></div>
+  <div data-showfor="fuel"><label>This bill paid for tanker receipt</label><select name="fuel_receipt_id"><option value="">Not linked</option>{% for r in receipts %}<option value="{{ r.id }}">{{ r.business_date|d }} · {{ r.fuel_code }} {{ r.received_qty_l|qty }} L · inv {{ r.invoice_no or '—' }} · {{ r.tank }}</option>{% endfor %}</select></div>
+  <div><label>Freight / round off (₹, + or −)</label><input name="other" inputmode="decimal" value="0" data-calc></div>
+  <div class="wide"><label>Remarks</label><input name="remarks" maxlength="200"></div>
+</div>
+<div class="sumbox" style="margin-top:14px"><span>Taxable</span><span class="v" data-s="taxable">₹0.00</span><span>GST</span><span class="v" data-s="tax">₹0.00</span><span><b>Bill total</b></span><span class="v"><b data-s="total">₹0.00</b></span></div>
+</div></section>
+
+<section class="section" style="--sc:var(--c-accounts)"><header><h2><span class="n">3</span>Paid now? (optional)</h2></header><div class="body"><div class="fields">
+  <div><label>Amount paid now (₹)</label><input name="paid_now" inputmode="decimal" placeholder="0"></div>
+  <div><label>How</label><select name="pay_mode">{% for m, h in MODES.items() %}<option value="{{ m }}" title="{{ h }}">{{ m }}</option>{% endfor %}</select></div>
+  <div><label>UTR / cheque no.</label><input name="reference" maxlength="60"></div>
+</div><p class="hint">“Counter cash” comes off that day’s Daily Closing cash. Leave the amount empty to pay later from the vendor’s page.</p>
+<p class="btnrow" style="margin-top:12px"><button class="btn">Save bill</button><button class="btn secondary" name="another" value="1">Save &amp; add another</button></p></div></section>
+</form>
+<script type="application/json" id="catalog">{{ catalog|tojson }}</script>
+<script>(function(){
+var C=JSON.parse(document.getElementById('catalog').textContent),T={{ TYPES|tojson }},tb=document.querySelector('#lines tbody');
+function fmt(n){return '₹'+n.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function opts(type){var a=C[type]||[];if(type==='expense')return '';return '<option value="">Choose…</option>'+a.map(function(x){return '<option value="'+x.id+'" data-rate="'+x.rate+'" data-gst="'+x.gst+'" data-hsn="'+(x.hsn||'')+'" data-unit="'+(x.unit||'')+'">'+x.name.replace(/</g,'&lt;')+'</option>'}).join('')}
+function add(type){var tr=document.createElement('tr');
+ tr.innerHTML='<td data-l="Type"><select name="l_type">'+Object.keys(T).map(function(k){return '<option value="'+k+'"'+(k===type?' selected':'')+'>'+T[k]+'</option>'}).join('')+'</select></td>'+
+ '<td class="wide2" data-l="Item"><select name="l_ref"></select><input name="l_name" placeholder="What (e.g. freight, service)" maxlength="80"><input type="hidden" name="l_hsn"><input type="hidden" name="l_unit"></td>'+
+ '<td data-l="Qty"><input name="l_qty" inputmode="decimal" placeholder="qty"></td><td data-l="Rate before GST"><input name="l_rate" inputmode="decimal" placeholder="rate"></td>'+
+ '<td data-l="GST %"><input name="l_gst" inputmode="decimal" value="0"></td><td class="num" data-lt>₹0.00</td><td><button type="button" class="x" aria-label="Remove line">×</button></td>';
+ tb.appendChild(tr);setType(tr);return tr}
+function setType(tr){var t=tr.querySelector('[name=l_type]').value,s=tr.querySelector('[name=l_ref]'),n=tr.querySelector('[name=l_name]');
+ s.innerHTML=opts(t);s.hidden=(t==='expense');s.required=(t==='lube'||t==='store');n.hidden=(t!=='expense');
+ if(t==='fuel'){n.hidden=true}
+ if(t==='fuel'&&s.options.length>1){s.selectedIndex=1;pick(tr)}
+ tr.querySelector('[name=l_gst]').value=(t==='fuel')?'0':tr.querySelector('[name=l_gst]').value;show()}
+function pick(tr){var o=tr.querySelector('[name=l_ref]').selectedOptions[0];if(!o||!o.value)return;
+ var r=tr.querySelector('[name=l_rate]');if(!r.value&&+o.dataset.rate)r.value=o.dataset.rate;
+ tr.querySelector('[name=l_gst]').value=o.dataset.gst||0;tr.querySelector('[name=l_hsn]').value=o.dataset.hsn||'';tr.querySelector('[name=l_unit]').value=o.dataset.unit||'';
+ tr.querySelector('[name=l_name]').value=o.textContent;calc()}
+function show(){var ty=[].map.call(tb.querySelectorAll('[name=l_type]'),function(s){return s.value});
+ document.querySelectorAll('[data-showfor]').forEach(function(el){el.hidden=ty.indexOf(el.dataset.showfor)<0})}
+function calc(){var tx=0,tt=0;tb.querySelectorAll('tr').forEach(function(tr){var q=+tr.querySelector('[name=l_qty]').value||0,r=+tr.querySelector('[name=l_rate]').value||0,g=+tr.querySelector('[name=l_gst]').value||0;
+ var a=Math.round(q*r*100)/100,t=Math.round(a*g)/100;tx+=a;tt+=t;tr.querySelector('[data-lt]').textContent=fmt(a+t)});
+ var o=+document.querySelector('[name=other]').value||0;
+ document.querySelector('[data-s=taxable]').textContent=fmt(tx);document.querySelector('[data-s=tax]').textContent=fmt(tt);document.querySelector('[data-s=total]').textContent=fmt(tx+tt+o)}
+tb.addEventListener('change',function(e){var tr=e.target.closest('tr');if(e.target.name==='l_type')setType(tr);if(e.target.name==='l_ref')pick(tr);calc()});
+tb.addEventListener('input',calc);document.querySelector('[name=other]').addEventListener('input',calc);
+tb.addEventListener('click',function(e){if(e.target.classList.contains('x')){e.target.closest('tr').remove();if(!tb.children.length)add('lube');calc();show()}});
+document.querySelector('[data-addline]').addEventListener('click',function(){var last=tb.querySelector('tr:last-child [name=l_type]');add(last?last.value:'lube').querySelector('[name=l_qty]').focus()});
+add('lube');
+})();</script>
+{% endblock %}

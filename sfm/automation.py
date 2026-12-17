@@ -183,6 +183,12 @@ def daily_job(actor="automation"):
                     audit(cur, "lock", "day", d.isoformat(), f"Auto-locked: readings complete, credit matched, "
                           f"cash difference {t['difference']} within ±{tol}", business_date=d)
                     report["auto_locked"].append(d.isoformat())
+        try:
+            from .notify import daily_alert
+            from .services import settings_map
+            report["alerts_sent"] = daily_alert(cur, settings_map(cur))
+        except Exception as e:  # an alert must never stop the daily job
+            report["alerts_error"] = str(e)[:200]
         cur.execute("""INSERT INTO settings (key, value) VALUES ('automation_last_run', %s)
                        ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value""", (json.dumps(report),))
         audit(cur, "sync", "automation", None, f"Daily automation: {report['access_ended']} access(es) ended, "

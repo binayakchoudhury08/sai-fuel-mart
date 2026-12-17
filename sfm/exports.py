@@ -26,6 +26,9 @@ def _particulars(r):
         return f"{r['fuel_code']} {r['qty']} {r.get('unit') or 'L'} @ {r['rate']}"
     if k == "lube":
         return f"{r.get('lube_name') or r.get('remarks') or 'Lube'} × {r['qty']}"
+    if k in ("bowser", "tanker_sale"):
+        return f"{PARTY_KIND_LABEL[k]}: {r['fuel_code']} {r['qty']} {r.get('unit') or 'L'} @ {r['rate']}" + \
+            (f" – {r['remarks']}" if r.get("remarks") else "")
     if k == "payment":
         s = f"Received – {r['pay_mode']}"
         if r.get("reference"):

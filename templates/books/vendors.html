@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}Vendors{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('wallet', '--c-accounts', 'Vendors', 'Oil company, lube distributors, suppliers — what you owe each one.') }}
+<div class="btnrow"><a class="btn" href="{{ url_for('purchases.new_bill') }}">+ Purchase bill</a></div></div>
+<div class="stats"><div><b>{{ rows|selectattr('active')|list|length }}</b><span>Vendors</span></div>
+<div><b class="{% if total_due > 0 %}neg{% endif %}">{{ total_due|inr }}</b><span>Total you owe</span></div>
+<div><b class="{% if overdue > 0 %}neg{% endif %}">{{ overdue|inr }}</b><span>Past due date</span></div></div>
+
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>All vendors</h2><input type="search" placeholder="Find vendor" data-filter="#vt" style="max-width:220px"></header>
+<div class="body flush tablewrap"><table id="vt"><thead><tr><th>Vendor</th><th>Type</th><th class="num">Billed</th><th class="num">Paid</th><th class="num">Due now</th><th>Oldest unpaid</th><th>Last paid</th></tr></thead><tbody>
+{% for v in rows %}{% set ub = by_v.get(v.id, []) %}<tr class="{% if not v.active %}void{% endif %}">
+<td><a href="{{ url_for('purchases.vendor', vid=v.id) }}"><b>{{ v.name }}</b></a>{% if v.gstin %}<br><small>{{ v.gstin }}</small>{% endif %}</td><td>{{ v.kind }}</td>
+<td class="num">{{ v.billed|inr }}</td><td class="num">{{ v.paid|inr }}</td>
+<td class="num"><b class="{% if v.due > 0 %}neg{% elif v.due < 0 %}pos{% endif %}">{{ v.due|inr }}</b>{% if v.due < 0 %}<br><small>advance</small>{% endif %}</td>
+<td>{% if ub %}{% set o = ub[0] %}<span class="chip {{ 'stop' if o.due_date and o.due_date < today else 'warn' }}">{{ o.bill_no }} · {{ o.due|inr }}{% if o.due_date %} · due {{ o.due_date|d }}{% endif %}</span>{% else %}—{% endif %}</td>
+<td>{{ v.last_paid|d if v.last_paid else '—' }}</td></tr>
+{% else %}<tr><td colspan="7" class="empty">No vendors yet.</td></tr>{% endfor %}</tbody></table></div>
+<details class="add" id="add" {% if not rows %}open{% endif %}><summary>Add a vendor</summary><div class="body">
+<form method="post" action="{{ url_for('purchases.save_vendor') }}">{{ hidden() }}<div class="fields">
+<div><label>Name</label><input name="name" required maxlength="100"></div>
+<div><label>Type</label><select name="kind">{% for k in KINDS %}<option>{{ k }}</option>{% endfor %}</select></div>
+<div><label>Mobile</label><input name="mobile" inputmode="tel"></div><div><label>E-mail</label><input name="email" type="email"></div>
+<div><label>GSTIN</label><input name="gstin" maxlength="15" autocapitalize="characters"></div>
+<div><label>Pay within (days)</label><input name="pay_days" inputmode="numeric" value="0"></div>
+<div><label>Opening amount you owe (₹)</label><input name="opening_due" inputmode="decimal" value="0"></div>
+<div><label>As on</label><input type="date" name="opening_date" value="{{ today.isoformat() }}"></div>
+<div class="wide"><label>Address</label><input name="address"></div></div>
+<p style="margin-top:10px"><button class="btn">Add vendor</button></p></form></div></details></section>
+{% endblock %}

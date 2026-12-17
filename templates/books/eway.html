@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, csrf with context %}{% from "_head.html" import head %}{% block title %}E-way bills{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('log', '--c-tanks', 'E-way bills', 'Fill drafts here, download them as one file, upload it on ewaybillgst.gov.in → Bulk generation, then write the EWB number back.') }}
+<form method="post" action="{{ url_for('tanker.eway_new') }}" class="btnrow">{{ csrf() }}<input type="hidden" name="doc_no" value="NEW"><button class="btn secondary">+ Blank draft</button></form></div>
+{% if not ready %}<div class="notice">Before downloading, fill in your PIN code and state below{% if not st.station_gstin %}, and your GSTIN in Settings → Station Info{% endif %}.</div>{% endif %}
+<section class="section" style="--sc:var(--c-tanks)"><header><h2>Register</h2><form class="formrow noprint" method="get"><div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div><div style="flex:0"><button class="btn secondary">Show</button></div></form></header>
+<form method="post" action="{{ url_for('tanker.eway_export') }}">{{ csrf() }}
+<div class="body flush tablewrap"><table><thead><tr><th></th><th>Doc</th><th>Date</th><th>To</th><th>Item</th><th class="num">Qty</th><th class="num">Value</th><th>Vehicle</th><th>Status</th></tr></thead><tbody>
+{% for e in rows %}<tr><td>{% if e.status == 'draft' %}<input type="checkbox" name="ids" value="{{ e.id }}" checked>{% endif %}</td><td><a href="{{ url_for('tanker.eway_edit', eid=e.id) }}"><b>{{ e.doc_no }}</b></a></td><td>{{ e.doc_date|d }}</td>
+<td>{{ e.to_name }}<br><small>{{ e.to_gstin }} · {{ e.to_pincode or 'no PIN' }}</small></td><td>{{ e.item_name }}<br><small>HSN {{ e.hsn or '—' }}</small></td><td class="num">{{ e.qty|qty }} {{ e.unit }}</td><td class="num">{{ e.total|inr }}</td><td>{{ e.vehicle_no }}</td>
+<td><span class="chip {{ {'generated':'go','draft':'warn','cancelled':''}[e.status] }}">{{ e.status }}</span>{% if e.ewb_no %}<br><small>{{ e.ewb_no }}</small>{% endif %}{% if e.valid_until %}<br><small class="{{ 'neg' if e.valid_until < now }}">valid till {{ e.valid_until.strftime('%d %b') }}</small>{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="empty">No e-way bills. Open a tanker sale and press “Make e-way bill”.</td></tr>{% endfor %}</tbody></table></div>
+{% if rows|selectattr('status','equalto','draft')|list %}<div class="body btnrow"><button class="btn">Download ticked drafts (JSON for the portal)</button><span class="hint">Petrol and diesel are non-GST goods: tax stays 0.</span></div>{% endif %}</form></section>
+{% if can('setup') %}<section class="section"><details class="add" style="border-top:0" {% if not ready %}open{% endif %}><summary>Your details for e-way bills</summary><div class="body">
+<form method="post" action="{{ url_for('tanker.eway_station') }}">{{ hidden() }}<div class="fields">
+<div><label>PIN code</label><input name="pincode" value="{{ st.station_pincode }}" inputmode="numeric" maxlength="6"></div>
+<div><label>State</label><select name="state_code"><option value="">Choose…</option>{% for c, n in STATES.items() %}<option value="{{ c }}" {{ 'selected' if c == st.station_state_code }}>{{ c }} – {{ n }}</option>{% endfor %}</select></div>
+<div><label>Place / town</label><input name="place" value="{{ st.station_place }}"></div>
+<div><label>HSN of Petrol (MS)</label><input name="hsn_MS" inputmode="numeric"></div><div><label>HSN of Diesel (HSD)</label><input name="hsn_HSD" inputmode="numeric"></div></div>
+<p class="hint">Use the HSN codes printed on your oil company's invoice. Leave an HSN box empty to keep what is saved.</p><p><button class="btn small">Save</button></p></form></div></details></section>{% endif %}
+{% endblock %}

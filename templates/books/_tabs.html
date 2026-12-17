@@ -1,0 +1,24 @@
+{% from "_modules.html" import allowed with context %}
+{# Accounts & Stock books: one row of tabs across every book page #}
+{% set BOOK_TABS = [
+  ('books.index', 'Overview', 'purchases|warehouse|hand_loans|loyalty|bowser|tanker_sales|bank|reports', ('books.index',)),
+  ('purchases.index', 'Purchase bills', 'purchases', ('purchases.index','purchases.new_bill','purchases.bill','purchases.save_bill')),
+  ('purchases.vendors', 'Vendors', 'purchases', ('purchases.vendor',)),
+  ('receipts.index', 'Transport receipts', 'payments', ('receipts.',)),
+  ('store.index', 'Warehouse', 'warehouse', ('store.',)),
+  ('bowser.index', 'Bowser', 'bowser', ('bowser.',)),
+  ('tanker.index', 'Tanker sales', 'tanker_sales', ('tanker.index','tanker.new','tanker.sale')),
+  ('tanker.eway', 'E-way bills', 'tanker_sales', ('tanker.eway',)),
+  ('bank.index', 'Bank & POS', 'bank', ('bank.',)),
+  ('loans.index', 'Hand loans', 'hand_loans', ('loans.',)),
+  ('loyalty.index', 'Loyalty', 'loyalty', ('loyalty.',)),
+  ('taxes.index', 'GST & VAT', 'reports', ('taxes.',)),
+  ('custom.index', 'Custom reports', 'reports', ('custom.',)),
+  ('notify.index', 'SMS & e-mail', 'notify', ('notify.',)),
+] %}
+{% set ep_ = request.endpoint or '' %}
+<nav class="booktabs noprint" aria-label="Accounts and stock">
+{% for e, label, perm, match in BOOK_TABS if allowed(perm)|trim != '' and ep_on(e) %}
+<a href="{{ url_for(e) }}" {% if ep_.startswith(match) %}aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}
+</nav>

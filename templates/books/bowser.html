@@ -1,0 +1,48 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, void with context %}{% from "_head.html" import head %}{% block title %}Bowser{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('truck', '--c-tanks', 'Bowser', 'Fill from the nozzle, deliver to sites, check with a dip. Credit deliveries go on the party’s account.') }}</div>
+<div class="stats"><div><b>{{ tot.filled|qty }} L</b><span>Filled {{ start|d }} – {{ end|d }}</span></div><div><b>{{ tot.delivered|qty }} L</b><span>Delivered</span></div><div><b>{{ tot.sales|inr }}</b><span>Delivery value</span></div></div>
+{% if not bowsers %}<div class="notice">Add your bowser first{% if not can('setup') %} (ask the owner){% endif %}.</div>{% endif %}
+<div class="hubgrid">{% for b in bowsers if b.active %}<div class="hubcard" style="--mc:var(--c-tanks)"><h3>{{ b.name }}</h3><small>{{ b.vehicle_no }} · {{ b.fuel_code }}{% if b.driver %} · {{ b.driver }}{% endif %}</small>
+<span class="big">{{ b.book|qty }} L</span>{% if b.capacity_l %}<div class="meter"><i style="width:{{ [100, (b.book / b.capacity_l * 100)|round]|min }}%"></i></div><small>of {{ b.capacity_l|qty }} L</small>{% endif %}
+<small>Dip gain/loss this month: <b class="{{ 'pos' if b.gain_month >= 0 else 'neg' }}">{{ '+' if b.gain_month > 0 }}{{ b.gain_month|qty }} L</b></small></div>{% endfor %}</div>
+
+{% if bowsers %}<section class="section" style="--sc:var(--c-tanks)"><header><h2>New entry</h2></header><div class="body">
+<form method="post" action="{{ url_for('bowser.move') }}" data-bw>{{ hidden() }}<div class="fields">
+<div><label>Bowser</label><select name="bowser_id">{% for b in bowsers if b.active %}<option value="{{ b.id }}">{{ b.name }} ({{ b.book|qty }} L)</option>{% endfor %}</select></div>
+<div><label>What happened</label><select name="kind" data-k><option value="delivery">Delivered to a customer</option><option value="fill">Filled from the nozzle</option><option value="dip">Dip check (litres in bowser)</option><option value="opening">Opening litres</option></select></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
+<div data-f="fill"><label>Nozzle</label><select name="nozzle_id"><option value="">—</option>{% for n in nozzles %}<option value="{{ n.id }}">{{ n.name }} ({{ n.fuel_code }})</option>{% endfor %}</select></div>
+<div data-f="fill delivery"><label>Meter start</label><input name="meter_start" inputmode="decimal"></div>
+<div data-f="fill delivery"><label>Meter end</label><input name="meter_end" inputmode="decimal"></div>
+<div><label data-l>Litres</label><input name="litres" inputmode="decimal" placeholder="or meter start / end"></div>
+<div data-f="delivery"><label>Paid by</label><select name="pay_mode" data-m>{% for m, h in OUT_MODES.items() %}<option value="{{ m }}" title="{{ h }}">{{ m }}</option>{% endfor %}</select></div>
+<div data-f="delivery" data-cr><label>Party</label><select name="party_id"><option value="">Choose…</option>{% for p in parties %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+<div data-f="delivery"><label>Customer (cash)</label><input name="customer"></div>
+<div data-f="delivery"><label>Site</label><input name="site"></div>
+<div data-f="delivery"><label>Rate (₹/L)</label><input name="rate" inputmode="decimal" placeholder="today's rate"></div>
+<div class="wide"><label>Remarks</label><input name="remarks"></div></div>
+<p class="hint" data-h></p><p><button class="btn">Save</button></p></form></div></section>{% endif %}
+
+<section class="section"><header><h2>Entries</h2><form class="formrow noprint" method="get"><div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div><div style="flex:0"><button class="btn secondary">Show</button></div></form></header>
+<div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Bowser</th><th>What</th><th class="num">Litres</th><th class="num">Amount</th><th>Details</th><th></th></tr></thead><tbody>
+{% for m in moves %}<tr class="{% if m.voided %}void{% endif %}"><td>{{ m.business_date|d }}</td><td>{{ m.bowser }}</td><td>{{ {'fill':'Filled','delivery':'Delivered','dip':'Dip check','opening':'Opening'}[m.kind] }}</td>
+<td class="num">{% if m.kind == 'dip' %}{{ m.litres|qty }}<br><small>book {{ m.book_litres|qty }} → <span class="{{ 'pos' if m.litres >= m.book_litres else 'neg' }}">{{ '+' if m.litres > m.book_litres }}{{ (m.litres - m.book_litres)|qty }}</span></small>{% else %}<span class="{{ 'pos' if m.litres > 0 else 'neg' }}">{{ '+' if m.litres > 0 }}{{ m.litres|qty }}</span>{% endif %}</td>
+<td class="num">{{ m.amount|inr if m.amount else '' }}</td><td><small>{{ m.pay_mode or '' }} {{ m.party_name or m.customer }} {{ m.site }}{% if m.meter_start %} · meter {{ m.meter_start }}→{{ m.meter_end }}{% endif %} {{ m.remarks }}{% if m.voided %} · cancelled: {{ m.void_reason }}{% endif %}</small></td>
+<td class="actions keep">{% if not m.voided and can('cancel_entries') %}{{ void(url_for('bowser.void', mid=m.id)) }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="7" class="empty">Nothing in these dates.</td></tr>{% endfor %}</tbody></table></div></section>
+
+{% if can('setup') %}<section class="section"><details class="add" style="border-top:0" {% if not bowsers %}open{% endif %}><summary>Add / edit bowser</summary><div class="body">
+{% for b in bowsers %}<form method="post" action="{{ url_for('bowser.save') }}" class="formrow" style="margin-bottom:10px">{{ hidden() }}<input type="hidden" name="id" value="{{ b.id }}">
+<div><label>Name</label><input name="name" value="{{ b.name }}"></div><div><label>Vehicle</label><input name="vehicle_no" value="{{ b.vehicle_no }}"></div><div><label>Fuel</label><input name="fuel_code" value="{{ b.fuel_code }}"></div>
+<div><label>Capacity L</label><input name="capacity_l" value="{{ b.capacity_l }}"></div><div><label>Driver</label><input name="driver" value="{{ b.driver }}"></div>
+<div><label>Status</label><select name="active"><option value="1">Active</option><option value="0" {{ 'selected' if not b.active }}>Hidden</option></select></div><div style="flex:0"><button class="btn small">Save</button></div></form>{% endfor %}
+<form method="post" action="{{ url_for('bowser.save') }}" class="formrow">{{ hidden() }}<div><label>New bowser name</label><input name="name" required></div><div><label>Vehicle</label><input name="vehicle_no"></div>
+<div><label>Fuel</label><select name="fuel_code"><option>HSD</option><option>MS</option></select></div><div><label>Capacity L</label><input name="capacity_l" value="4000"></div><div><label>Driver</label><input name="driver"></div><div style="flex:0"><button class="btn">Add</button></div></form>
+</div></details></section>{% endif %}
+<script>(function(){var f=document.querySelector('[data-bw]');if(!f)return;var k=f.querySelector('[data-k]'),m=f.querySelector('[data-m]'),h=f.querySelector('[data-h]');
+var H={delivery:'Credit goes on the party\'s account. Counter cash adds to today\'s Daily Closing cash.',fill:'These litres are inside today\'s meter sale, so their value is taken out of the counter cash in Daily Closing.',dip:'Write the litres you measured. The difference from the book is the bowser\'s gain or loss.',opening:'Litres already in the bowser when you start.'};
+function up(){f.querySelectorAll('[data-f]').forEach(function(e){e.hidden=e.dataset.f.split(' ').indexOf(k.value)<0});f.querySelector('[data-cr]').hidden=!(k.value==='delivery'&&m.value==='Credit');f.querySelector('[data-l]').textContent=k.value==='dip'?'Litres measured':'Litres';h.textContent=H[k.value]}
+k.addEventListener('change',up);m.addEventListener('change',up);up()})();</script>
+{% endblock %}

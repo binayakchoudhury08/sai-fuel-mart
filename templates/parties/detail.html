@@ -121,6 +121,7 @@
   <div><label>Mobile</label><input name="mobile" value="{{ p.mobile }}"></div>
   <div><label>Credit limit (₹)</label><input name="credit_limit" value="{{ p.credit_limit }}"></div>
   <div><label>GSTIN</label><input name="gstin" value="{{ p.gstin }}"></div>
+  <div><label>E-mail</label><input name="email" type="email" value="{{ p.email }}"></div>
   <div class="wide"><label>Vehicles</label><input name="vehicles" value="{{ p.vehicles }}"></div>
   <div class="wide"><label>Address</label><input name="address" value="{{ p.address }}"></div>
   <div><label>Status</label><select name="active"><option value="1" {% if p.active %}selected{% endif %}>Active</option><option value="0" {% if not p.active %}selected{% endif %}>Inactive (no new credit)</option></select></div>

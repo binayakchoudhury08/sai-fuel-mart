@@ -43,7 +43,15 @@
                          ('Permissions', url_for('admin.permissions'), 'owner'), ('Temporary Access', url_for('admin.access'), 'owner'),
                          ('Automation', url_for('main.automation_settings'), 'owner'), ('Bill Messages', url_for('messages.history'), 'bills'),
                          ('Fleet (pumps)' if fleet_master else 'Licence', url_for('fleet.index') if fleet_master else url_for('fleet.licence'), 'owner'), ('Photos', url_for('admin.settings') ~ '#photo', 'owner'),
-                         ('System', url_for('admin.settings') ~ '#history', 'setup')] } %}
+                         ('System', url_for('admin.settings') ~ '#history', 'setup')],
+      'books.index': [('Overview', url_for('books.index'), 'purchases|warehouse|hand_loans|loyalty|bowser|tanker_sales|bank|reports|payments'),
+                      ('Purchase bills', url_for('purchases.index'), 'purchases'), ('Vendors', url_for('purchases.vendors'), 'purchases'),
+                      ('Transport receipts', url_for('receipts.index'), 'payments'), ('Warehouse', url_for('store.index'), 'warehouse'),
+                      ('Bowser', url_for('bowser.index'), 'bowser'), ('Tanker sales', url_for('tanker.index'), 'tanker_sales'),
+                      ('E-way bills', url_for('tanker.eway'), 'tanker_sales'), ('Bank & POS', url_for('bank.index'), 'bank'),
+                      ('Hand loans', url_for('loans.index'), 'hand_loans'), ('Loyalty', url_for('loyalty.index'), 'loyalty'),
+                      ('GST & VAT', url_for('taxes.index'), 'reports'), ('Custom reports', url_for('custom.index'), 'reports'),
+                      ('SMS & e-mail', url_for('notify.index'), 'notify')] } %}
     {% if fleet_console and user and (user.fleet_pump_id or user.fleet_owner_id) %}
       <a class="nav" href="{{ url_for('fleet.my') }}" aria-current="page"><span class="ico"><svg><use href="#i-menu"/></svg></span><span class="lbl">{{ 'My pumps' if user.fleet_owner_id else 'My pump' }}</span></a>
       <a class="nav" href="{{ url_for('auth.change_password') }}"><span class="ico"><svg><use href="#i-menu"/></svg></span><span class="lbl">Change password</span></a>

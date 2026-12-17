@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}{{ p.name }} – overdue{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+{% set here = request.full_path %}
+<div class="pagehead">{{ head('truck', '--c-transport', p.name, 'Overdue bills and interest on credit') }}
+<div class="btnrow"><a class="btn" href="{{ url_for('receipts.index', party=p.id) }}#receive">Receive payment</a><a class="btn secondary" href="{{ url_for('parties.detail', pid=p.id) }}">Statement</a></div></div>
+<div class="stats"><div><b class="neg">{{ bal|inr }}</b><span>Balance</span></div>
+<div><b class="{% if over|selectattr('days_over','gt',0)|list %}neg{% endif %}">{{ over|selectattr('days_over','gt',0)|sum(attribute='amount')|inr }}</b><span>Past {{ p.free_days }} free days</span></div>
+<div><b>{{ total|inr }}</b><span>Interest built up to {{ upto|d }}</span></div>
+<div><b>{{ last|d if last else 'never' }}</b><span>Interest last charged up to</span></div></div>
+
+<div class="split">
+<section class="section" style="--sc:var(--c-transport)"><header><h2>Unpaid bills (oldest paid first)</h2></header>
+<div class="body flush tablewrap"><table><thead><tr><th>Bill date</th><th class="num">Unpaid</th><th>Late by</th><th class="num">Interest days</th><th class="num">Interest</th></tr></thead><tbody>
+{% set im = {} %}{% for i in items %}{% set _ = im.update({i.date ~ i.amount: i}) %}{% endfor %}
+{% for o in over %}{% set i = im.get(o.date ~ o.amount) %}<tr><td>{{ o.date|d }}</td><td class="num">{{ o.amount|inr }}</td>
+<td>{% if o.days_over > 0 %}<span class="chip {{ 'stop' if o.days_over > 30 else 'warn' }}">{{ o.days_over }} days</span>{% else %}<span class="chip go">within {{ p.free_days }} days</span>{% endif %}</td>
+<td class="num">{{ i.days if i else '' }}</td><td class="num">{{ i.interest|inr if i else '' }}</td></tr>
+{% else %}<tr><td colspan="5" class="empty">Nothing unpaid. 🎉</td></tr>{% endfor %}</tbody></table></div></section>
+
+<div>
+<section class="section" style="--sc:var(--c-transport)"><header><h2>Credit terms</h2></header><div class="body">
+{% if can('parties_manage') %}<form method="post" action="{{ url_for('receipts.terms', pid=p.id) }}">{{ hidden(here) }}
+<div class="fields"><div><label>Free credit days</label><input name="free_days" inputmode="numeric" value="{{ p.free_days }}"></div>
+<div><label>Interest % a year (0 = none)</label><input name="interest_rate" inputmode="decimal" value="{{ p.interest_rate }}"></div></div>
+<p class="hint">Interest runs only on the part of a bill still unpaid after the free days: unpaid × rate × days ÷ 365. Interest is never charged on interest. Set 0 to waive it for this party.</p>
+<p><button class="btn small">Save terms</button></p></form>
+{% else %}<dl class="kv"><dt>Free days</dt><dd>{{ p.free_days }}</dd><dt>Interest</dt><dd>{{ p.interest_rate }}% a year</dd></dl>{% endif %}</div>
+{% if can('adjustments') and p.interest_rate > 0 %}<details class="add" open><summary>Charge interest now</summary><div class="body">
+<form method="post" action="{{ url_for('receipts.post_interest', pid=p.id) }}">{{ hidden(here) }}
+<div class="formrow"><div><label>Up to</label><input type="date" name="upto" value="{{ upto.isoformat() }}" max="{{ today.isoformat() }}"></div>
+<div style="flex:0"><button class="btn">Add {{ total|inr }} interest</button></div></div>
+<p class="hint">It becomes an “Interest on overdue” line on the statement. Cancel it from the statement like any other entry.</p></form></div></details>{% endif %}
+</section>
+<section class="section"><header><h2>Interest charged before</h2></header><div class="body flush tablewrap"><table><tbody>
+{% for h in history %}<tr class="{% if h.voided %}void{% endif %}"><td>{{ h.business_date|d }}</td><td><small>{{ h.remarks }}</small></td><td class="num">{{ h.debit|inr }}</td></tr>
+{% else %}<tr><td class="empty">None yet.</td></tr>{% endfor %}</tbody></table></div></section></div></div>
+{% endblock %}

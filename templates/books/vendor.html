@@ -1,0 +1,55 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, void with context %}{% from "_head.html" import head %}{% block title %}{{ v.name }}{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+{% set here = request.full_path %}
+<div class="pagehead">{{ head('wallet', '--c-accounts', v.name, v.kind ~ (' · ' ~ v.gstin if v.gstin else '') ~ (' · ' ~ v.mobile if v.mobile else '')) }}
+<div class="btnrow"><a class="btn" href="{{ url_for('purchases.new_bill', vendor=v.id) }}">+ Bill</a>
+<a class="btn secondary" href="{{ url_for('purchases.statement_file', vid=v.id, fmt='pdf', start=start.isoformat(), end=end.isoformat()) }}">Statement PDF</a>
+<a class="btn secondary" href="{{ url_for('purchases.statement_file', vid=v.id, fmt='xlsx', start=start.isoformat(), end=end.isoformat()) }}">Excel</a></div></div>
+<div class="stats"><div><b class="{% if bal > 0 %}neg{% elif bal < 0 %}pos{% endif %}">{{ bal|inr }}</b><span>{{ 'You owe now' if bal >= 0 else 'Advance with vendor' }}</span></div>
+<div><b>{{ due|length }}</b><span>Unpaid bills</span></div>
+<div><b>{{ v.pay_days }} days</b><span>Credit period</span></div></div>
+
+<div class="split">
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>Statement</h2>
+<form class="formrow noprint" method="get"><div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div><div style="flex:0"><button class="btn secondary">Show</button></div></form></header>
+<div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Particulars</th><th class="num">Paid</th><th class="num">Bill</th><th class="num">Due</th><th></th></tr></thead><tbody>
+<tr><td>{{ start|d }}</td><td>Opening</td><td></td><td></td><td class="num">{{ stmt.opening|inr }}</td><td></td></tr>
+{% for r in stmt.rows %}<tr class="{% if r.voided %}void{% endif %}"><td>{{ r.business_date|d }}</td>
+<td>{% if r.kind == 'bill' %}<a href="{{ url_for('purchases.bill', bid=r.bill_id) }}">Bill {{ r.bill_no }}</a>{% elif r.kind == 'payment' %}Payment – {{ r.pay_mode }}{% if r.counter %} <span class="chip info">counter</span>{% endif %}{% else %}{{ {'opening':'Opening due','debit_note':'Debit note','adjustment':'Adjustment'}.get(r.kind, r.kind) }}{% endif %}
+{% if r.reference or r.remarks %}<br><small>{{ r.reference }} {{ r.remarks }}</small>{% endif %}{% if r.voided %}<br><small>cancelled: {{ r.void_reason }}</small>{% endif %}</td>
+<td class="num">{{ r.debit|inr if r.debit else '' }}</td><td class="num">{{ r.credit|inr if r.credit else '' }}</td><td class="num">{{ r.running|inr }}</td>
+<td class="actions keep">{% if not r.voided and r.kind not in ('bill',) and can('cancel_entries') %}{{ void(url_for('purchases.void_vendor_txn', tid=r.id), back=here) }}{% endif %}</td></tr>{% endfor %}
+<tr><td></td><td><b>Closing</b></td><td class="num"><b>{{ stmt.totals.debit|inr }}</b></td><td class="num"><b>{{ stmt.totals.credit|inr }}</b></td><td class="num"><b>{{ stmt.closing|inr }}</b></td><td></td></tr></tbody></table></div></section>
+
+<div>
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>Pay vendor</h2></header><div class="body">
+<form method="post" action="{{ url_for('purchases.pay', vid=v.id) }}">{{ hidden(here) }}<input type="hidden" name="kind" value="payment">
+<div class="fields"><div><label>Amount (₹)</label><input name="amount" inputmode="decimal" required></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
+<div><label>How</label><select name="pay_mode">{% for m, h in MODES.items() %}<option value="{{ m }}" title="{{ h }}">{{ m }}</option>{% endfor %}</select></div>
+<div><label>Against bill</label><select name="bill_id"><option value="">Oldest first</option>{% for b in due %}<option value="{{ b.id }}">{{ b.bill_no }} – {{ b.due|inr }}</option>{% endfor %}</select></div>
+<div class="wide"><label>UTR / cheque no.</label><input name="reference"></div></div>
+<p class="hint">Counter cash comes off that day's Daily Closing cash.</p><p><button class="btn">Save payment</button></p></form></div>
+<details class="add"><summary>Debit note (short supply, rate difference)</summary><div class="body">
+<form method="post" action="{{ url_for('purchases.pay', vid=v.id) }}">{{ hidden(here) }}<input type="hidden" name="kind" value="debit_note">
+<div class="fields"><div><label>Amount (₹)</label><input name="amount" inputmode="decimal" required></div><div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}"></div>
+<div><label>Note no.</label><input name="reference"></div><div class="wide"><label>Why</label><input name="remarks" required></div></div><p><button class="btn small">Save debit note</button></p></form></div></details>
+{% if can('adjustments') %}<details class="add"><summary>Adjustment</summary><div class="body">
+<form method="post" action="{{ url_for('purchases.pay', vid=v.id) }}">{{ hidden(here) }}<input type="hidden" name="kind" value="adjustment">
+<div class="fields"><div><label>Amount (₹)</label><input name="amount" inputmode="decimal" required></div><div><label>Direction</label><select name="direction"><option value="increase">We owe more</option><option value="decrease">We owe less</option></select></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}"></div><div class="wide"><label>Why</label><input name="remarks" required></div></div><p><button class="btn small">Save adjustment</button></p></form></div></details>{% endif %}
+</section>
+<section class="section"><header><h2>Unpaid bills (oldest first)</h2></header><div class="body flush tablewrap"><table><tbody>
+{% for b in due %}<tr><td><a href="{{ url_for('purchases.bill', bid=b.id) }}">{{ b.bill_no }}</a><br><small>{{ b.business_date|d }}</small></td><td>{% if b.due_date %}<span class="chip {{ 'stop' if b.due_date < today else 'warn' }}">due {{ b.due_date|d }}</span>{% endif %}</td><td class="num"><b>{{ b.due|inr }}</b></td></tr>
+{% else %}<tr><td class="empty">Nothing unpaid.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="section"><details class="add" style="border-top:0"><summary>Edit vendor</summary><div class="body">
+<form method="post" action="{{ url_for('purchases.save_vendor') }}">{{ hidden(here) }}<input type="hidden" name="id" value="{{ v.id }}"><div class="fields">
+<div><label>Name</label><input name="name" value="{{ v.name }}" required></div><div><label>Type</label><select name="kind">{% for k in KINDS %}<option {{ 'selected' if k == v.kind }}>{{ k }}</option>{% endfor %}</select></div>
+<div><label>Mobile</label><input name="mobile" value="{{ v.mobile }}"></div><div><label>E-mail</label><input name="email" value="{{ v.email }}"></div>
+<div><label>GSTIN</label><input name="gstin" value="{{ v.gstin }}"></div><div><label>Pay within (days)</label><input name="pay_days" value="{{ v.pay_days }}"></div>
+<div class="wide"><label>Address</label><input name="address" value="{{ v.address }}"></div>
+<div><label>Status</label><select name="active"><option value="1">Active</option><option value="0" {{ 'selected' if not v.active }}>Hidden</option></select></div></div>
+<p><button class="btn small">Save</button></p></form></div></details></section>
+</div></div>
+{% endblock %}

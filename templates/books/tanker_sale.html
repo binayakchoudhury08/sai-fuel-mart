@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, csrf, void with context %}{% from "_head.html" import head %}{% block title %}Tanker sale {{ s.bill_no }}{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('truck', '--c-tanks', 'Tanker sale ' ~ s.bill_no, s.customer ~ ' · ' ~ (s.business_date|d)) }}<div class="btnrow noprint"><button class="btn secondary" onclick="print()">Print bill</button>
+{% if not s.voided %}<form method="post" action="{{ url_for('tanker.eway_from_sale', sid=s.id) }}" style="display:inline">{{ csrf() }}<button class="btn">Make e-way bill</button></form>{% endif %}</div></div>
+{% if s.voided %}<div class="flash error">Cancelled: {{ s.void_reason }}</div>{% endif %}
+<section class="section"><div class="body">
+<div style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap"><div><b style="font-size:1.2rem">{{ st.station_name }}</b><br><small>{{ st.station_address }}{% if st.station_gstin %}<br>GSTIN {{ st.station_gstin }}{% endif %}</small></div>
+<div style="text-align:right"><b>BILL {{ s.bill_no }}</b><br><small>{{ s.business_date|d }}</small></div></div><hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+<dl class="kv"><dt>Customer</dt><dd>{{ s.customer }}{% if s.customer_gstin %} · GSTIN {{ s.customer_gstin }}{% endif %}<br><small>{{ s.customer_address }}</small></dd>
+<dt>Vehicle</dt><dd>{{ s.vehicle_no or '—' }}{% if s.driver %} · {{ s.driver }}{% endif %}</dd><dt>Route</dt><dd>{{ s.from_place or '—' }} → {{ s.to_place or '—' }}{% if s.distance_km %} ({{ s.distance_km }} km){% endif %}</dd>
+<dt>Loaded</dt><dd>{{ s.litres|qty }} L {{ s.fuel_code }}{% if s.density_load %} · density {{ s.density_load }}{% endif %}{% if s.temp_load %} · {{ s.temp_load }}°C{% endif %}</dd>
+<dt>Delivered</dt><dd>{% if s.delivered_l is not none %}{{ s.delivered_l|qty }} L{% if s.density_drop %} · density {{ s.density_drop }}{% endif %}{% if s.temp_drop %} · {{ s.temp_drop }}°C{% endif %} · transit {{ 'loss' if s.litres > s.delivered_l else 'gain' }} {{ ((s.litres - s.delivered_l)|abs)|qty }} L{% else %}not entered yet{% endif %}</dd>
+<dt>Rate</dt><dd>₹{{ s.rate }} / L</dd>{% if s.freight %}<dt>Freight</dt><dd>{{ s.freight|inr }}</dd>{% endif %}<dt>Amount</dt><dd style="font:700 1.4rem var(--cond)">{{ s.amount|inr }}</dd>
+<dt>Paid by</dt><dd>{{ s.pay_mode }}{% if s.party_name %} – {{ s.party_name }}'s account{% endif %}</dd>
+{% if s.cost_rate and can('reports') %}<dt class="noprint">Margin</dt><dd class="noprint">{{ ((s.rate - s.cost_rate) * s.litres)|inr }} (₹{{ s.rate - s.cost_rate }}/L)</dd>{% endif %}</dl>
+<p class="hint" style="margin-top:16px">{{ s.fuel_code }} is outside GST; state VAT is included in the rate.</p></div></section>
+<div class="split noprint">
+{% if not s.voided %}<section class="section"><header><h2>Delivery figures</h2></header><div class="body"><form method="post" action="{{ url_for('tanker.delivery', sid=s.id) }}" class="fields">{{ csrf() }}
+<div><label>Litres delivered</label><input name="delivered_l" inputmode="decimal" value="{{ s.delivered_l if s.delivered_l is not none else '' }}" required></div>
+<div><label>Density</label><input name="density_drop" value="{{ s.density_drop or '' }}"></div><div><label>Temp. °C</label><input name="temp_drop" value="{{ s.temp_drop or '' }}"></div>
+<div style="align-self:end"><button class="btn small">Save</button></div></form>
+{% if can('cancel_entries') %}<div style="margin-top:12px">{{ void(url_for('tanker.void', sid=s.id), what='sale') }}</div>{% endif %}</div></section>{% endif %}
+<section class="section"><header><h2>E-way bills</h2></header><div class="body flush tablewrap"><table><tbody>
+{% for e in ewbs %}<tr><td><a href="{{ url_for('tanker.eway_edit', eid=e.id) }}">{{ e.doc_no }}</a></td><td><span class="chip {{ {'generated':'go','draft':'warn','cancelled':''}[e.status] }}">{{ e.status }}</span></td><td>{{ e.ewb_no }}</td></tr>
+{% else %}<tr><td class="empty">None yet.</td></tr>{% endfor %}</tbody></table></div></section></div>
+{% endblock %}

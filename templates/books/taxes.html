@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% from "_head.html" import head %}{% block title %}GST &amp; VAT{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('chart', '--c-reports', 'GST & VAT', 'VAT on fuel · GST on lube & store sales (B2B, B2C, HSN) · GST paid on purchases') }}
+<div class="btnrow"><a class="btn" href="{{ url_for('taxes.xlsx', start=start.isoformat(), end=end.isoformat()) }}">Excel for the accountant</a>{% if can('setup') %}<a class="btn secondary" href="{{ url_for('taxes.rates_page') }}">Tax rates</a>{% endif %}</div></div>
+<form class="formrow noprint" method="get" style="margin-bottom:14px"><div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div>
+<div style="flex:0"><button class="btn secondary">Show</button></div><div style="flex:0"><a class="btn secondary" href="?preset=last_month">Last month</a></div></form>
+<div class="stats"><div><b>{{ r.vat_total|inr }}</b><span>VAT inside fuel sales</span></div><div><b>{{ r.out_tax|inr }}</b><span>GST on sales (output)</span></div>
+<div><b>{{ r.in_tax|inr }}</b><span>GST on purchases (input)</span></div><div><b class="{{ 'neg' if r.net > 0 else 'pos' }}">{{ r.net|inr }}</b><span>{{ 'GST payable (before other adjustments)' if r.net >= 0 else 'Input credit left' }}</span></div></div>
+{% if r.vat|selectattr('qty')|rejectattr('vat_rate')|list %}<div class="notice">Set the VAT % of your fuels to split the VAT out — <a href="{{ url_for('taxes.rates_page') }}">Tax rates</a>.</div>{% endif %}
+<div class="split">
+<section class="section" style="--sc:var(--c-reports)"><header><h2>VAT on fuel</h2></header><div class="body flush tablewrap"><table><thead><tr><th>Fuel</th><th class="num">Litres</th><th class="num">Sale</th><th class="num">VAT %</th><th class="num">Value</th><th class="num">VAT</th></tr></thead><tbody>
+{% for v in r.vat if v.qty %}<tr><td>{{ v.name }}</td><td class="num">{{ v.qty|qty }}</td><td class="num">{{ v.amount|inr }}</td><td class="num">{{ v.vat_rate }}</td><td class="num">{{ v.taxable|inr }}</td><td class="num"><b>{{ v.tax|inr }}</b></td></tr>
+{% else %}<tr><td colspan="6" class="empty">No fuel sales in these dates.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="section" style="--sc:var(--c-reports)"><header><h2>B2C sales by rate</h2></header><div class="body flush tablewrap"><table><thead><tr><th>GST %</th><th class="num">Taxable</th><th class="num">Tax</th><th class="num">Total</th></tr></thead><tbody>
+{% for b in r.b2c %}<tr><td>{{ b.rate }}%</td><td class="num">{{ b.taxable|inr }}</td><td class="num">{{ b.tax|inr }}</td><td class="num">{{ b.gross|inr }}</td></tr>{% else %}<tr><td colspan="4" class="empty">None.</td></tr>{% endfor %}</tbody></table></div></section></div>
+<section class="section" style="--sc:var(--c-reports)"><header><h2>B2B sales (party with GSTIN)</h2></header><div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Party</th><th>GSTIN</th><th>Item</th><th>HSN</th><th class="num">Qty</th><th class="num">GST %</th><th class="num">Taxable</th><th class="num">Tax</th></tr></thead><tbody>
+{% for x in r.b2b %}<tr><td>{{ x.business_date|d }}</td><td>{{ x.party }}</td><td>{{ x.gstin }}</td><td>{{ x.item }}</td><td>{{ x.hsn }}</td><td class="num">{{ x.qty|qty }}</td><td class="num">{{ x.gst_rate }}</td><td class="num">{{ x.taxable|inr }}</td><td class="num">{{ x.tax|inr }}</td></tr>
+{% else %}<tr><td colspan="9" class="empty">No sales to parties with a GSTIN.</td></tr>{% endfor %}</tbody></table></div></section>
+<div class="split">
+<section class="section" style="--sc:var(--c-reports)"><header><h2>HSN summary</h2></header><div class="body flush tablewrap"><table><thead><tr><th>HSN</th><th>Item</th><th class="num">Qty</th><th class="num">GST %</th><th class="num">Taxable</th><th class="num">Tax</th></tr></thead><tbody>
+{% for h in r.hsn %}<tr><td>{{ h.hsn }}</td><td>{{ h.desc }}</td><td class="num">{{ h.qty|qty }} {{ h.unit }}</td><td class="num">{{ h.rate }}</td><td class="num">{{ h.taxable|inr }}</td><td class="num">{{ h.tax|inr }}</td></tr>{% else %}<tr><td colspan="6" class="empty">None.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="section" style="--sc:var(--c-reports)"><header><h2>Purchases (input GST)</h2></header><div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Vendor</th><th class="num">Taxable</th><th class="num">GST</th></tr></thead><tbody>
+{% for p in r.purchases %}<tr><td>{{ p.business_date|d }}</td><td>{{ p.name }}<br><small>{{ p.bill_no }} · {{ p.gstin or 'no GSTIN — no input credit' }}</small></td><td class="num">{{ p.taxable|inr }}</td><td class="num">{{ p.tax|inr }}</td></tr>{% else %}<tr><td colspan="4" class="empty">No purchase bills.</td></tr>{% endfor %}</tbody></table></div></section></div>
+<p class="hint">Prices at the pump include tax, so tax is worked out from the price: value = price × 100 ÷ (100 + rate). Check the figures with your accountant before filing.</p>
+{% endblock %}

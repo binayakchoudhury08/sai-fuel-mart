@@ -1,0 +1,32 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}New tanker sale{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('truck', '--c-tanks', 'New tanker sale', 'A load sold straight to a customer.') }}</div>
+<form method="post" action="{{ url_for('tanker.save') }}" data-ts>{{ hidden() }}
+<section class="section" style="--sc:var(--c-tanks)"><header><h2><span class="n">1</span>Customer</h2></header><div class="body"><div class="fields">
+<div><label>Party (for credit)</label><select name="party_id" data-p><option value="">Not a party</option>{% for p in parties %}<option value="{{ p.id }}" data-g="{{ p.gstin }}" data-a="{{ p.address }}">{{ p.name }}</option>{% endfor %}</select></div>
+<div><label>Customer name</label><input name="customer" placeholder="if not a party"></div><div><label>GSTIN</label><input name="customer_gstin" maxlength="15"></div>
+<div class="wide"><label>Address</label><input name="customer_address"></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
+<div><label>Paid by</label><select name="pay_mode">{% for m, h in OUT_MODES.items() %}<option value="{{ m }}" title="{{ h }}">{{ m }}</option>{% endfor %}</select></div></div></div></section>
+<section class="section" style="--sc:var(--c-tanks)"><header><h2><span class="n">2</span>Load</h2></header><div class="body"><div class="fields">
+<div><label>Fuel</label><select name="fuel_code" data-f>{% for f in fuels %}<option value="{{ f.code }}" data-r="{{ rates.get(f.code) or '' }}" {{ 'selected' if f.code == 'HSD' }}>{{ f.name }}</option>{% endfor %}</select></div>
+<div><label>Litres loaded / billed</label><input name="litres" inputmode="decimal" required data-c></div>
+<div><label>Selling rate (₹/L)</label><input name="rate" inputmode="decimal" data-c data-rate></div>
+<div><label>Freight (₹)</label><input name="freight" inputmode="decimal" value="0" data-c></div>
+<div><label>Purchase rate (₹/L, for margin)</label><input name="cost_rate" inputmode="decimal"></div>
+<div><label>Purchase bill</label><select name="purchase_bill_id"><option value="">—</option>{% for b in bills %}<option value="{{ b.id }}">{{ b.business_date|d }} · {{ b.name }} · {{ b.bill_no }}</option>{% endfor %}</select></div>
+<div><label>Vehicle no.</label><input name="vehicle_no" autocapitalize="characters"></div><div><label>Driver</label><input name="driver"></div>
+<div><label>Density at loading</label><input name="density_load" inputmode="decimal"></div><div><label>Temp. at loading °C</label><input name="temp_load" inputmode="decimal"></div>
+<div><label>From</label><input name="from_place"></div><div><label>To</label><input name="to_place"></div><div><label>Distance (km)</label><input name="distance_km" inputmode="numeric"></div>
+</div><p data-total style="font:700 1.3rem var(--cond);margin:12px 0 0"></p></div></section>
+<section class="section" style="--sc:var(--c-tanks)"><header><h2><span class="n">3</span>Delivery (now or later)</h2></header><div class="body"><div class="fields">
+<div><label>Litres delivered</label><input name="delivered_l" inputmode="decimal"></div><div><label>Density at delivery</label><input name="density_drop" inputmode="decimal"></div>
+<div><label>Temp. at delivery °C</label><input name="temp_drop" inputmode="decimal"></div><div class="wide"><label>Remarks</label><input name="remarks"></div></div>
+<p class="hint">Credit goes on the party's account as a “Tanker sale” line. Counter cash adds to that day's Daily Closing cash.</p><p><button class="btn">Save tanker sale</button></p></div></section></form>
+<script>(function(){var f=document.querySelector('[data-ts]'),fu=f.querySelector('[data-f]'),r=f.querySelector('[data-rate]'),p=f.querySelector('[data-p]');
+function fill(){var o=fu.selectedOptions[0];if(!r.value&&o.dataset.r)r.placeholder='today ₹'+o.dataset.r;calc()}
+function calc(){var q=+f.litres.value||0,rr=+r.value||+(fu.selectedOptions[0].dataset.r||0),fr=+f.freight.value||0;f.querySelector('[data-total]').textContent=q?'Bill: ₹'+(q*rr+fr).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}):''}
+p.addEventListener('change',function(){var o=p.selectedOptions[0];if(o.value){if(!f.customer_gstin.value)f.customer_gstin.value=o.dataset.g;if(!f.customer_address.value)f.customer_address.value=o.dataset.a}});
+fu.addEventListener('change',fill);f.querySelectorAll('[data-c]').forEach(function(e){e.addEventListener('input',calc)});fill()})();</script>
+{% endblock %}

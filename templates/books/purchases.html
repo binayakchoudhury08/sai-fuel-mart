@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}Purchase bill book{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('log', '--c-accounts', 'Purchase bill book', 'Every bill from your vendors. Lube and store lines add stock by themselves.') }}
+<div class="btnrow"><a class="btn" href="{{ url_for('purchases.new_bill') }}">+ New purchase bill</a></div></div>
+
+<div class="stats">
+  <div><b>{{ tot.total|inr }}</b><span>Bills {{ start|d }} – {{ end|d }}</span></div>
+  <div><b>{{ tot.tax|inr }}</b><span>GST on these bills (input)</span></div>
+  <div><b class="{% if total_due > 0 %}neg{% endif %}">{{ total_due|inr }}</b><span>Due to all vendors</span></div>
+  <div><b class="{% if overdue %}neg{% endif %}">{{ overdue|length }}</b><span>Bills past their due date</span></div>
+</div>
+
+{% if overdue %}<div class="notice"><b>Past due</b><ul>{% for b in overdue[:6] %}<li><a href="{{ url_for('purchases.bill', bid=b.id) }}">{{ b.vendor_name }} – bill {{ b.bill_no }}</a>: {{ b.due|inr }} was due {{ b.due_date|d }}</li>{% endfor %}</ul></div>{% endif %}
+
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>Bills</h2>
+<form class="formrow noprint" method="get" style="flex:1 1 100%">
+  <div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div>
+  <div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div>
+  <div><label>Vendor</label><select name="vendor"><option value="">All vendors</option>{% for v in vendors %}<option value="{{ v.id }}" {{ 'selected' if v.id == vid }}>{{ v.name }}</option>{% endfor %}</select></div>
+  <div><label>Search</label><input name="q" value="{{ q }}" placeholder="bill no., vendor"></div>
+  <div style="flex:0"><button class="btn secondary">Show</button></div>
+  <div style="flex:0"><a class="btn secondary" href="{{ url_for('purchases.register_xlsx', start=start.isoformat(), end=end.isoformat()) }}">Excel</a></div>
+</form></header>
+<div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Bill no.</th><th>Vendor</th><th>What</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">Total</th><th>Due</th></tr></thead><tbody>
+{% set due_ids = due|map(attribute='id')|list %}
+{% for b in bills %}<tr class="{% if b.voided %}void{% endif %}">
+<td>{{ b.business_date|d }}</td><td><a href="{{ url_for('purchases.bill', bid=b.id) }}"><b>{{ b.bill_no }}</b></a></td><td>{{ b.vendor_name }}</td>
+<td><small>{% for ln in b.lines[:3] %}{{ ln.name }}{{ ', ' if not loop.last }}{% endfor %}{% if b.lines|length > 3 %} +{{ b.lines|length - 3 }}{% endif %}</small></td>
+<td class="num">{{ b.taxable|inr }}</td><td class="num">{{ b.tax|inr }}</td><td class="num"><b>{{ b.total|inr }}</b></td>
+<td>{% if b.voided %}<span class="chip">Cancelled</span>{% elif b.id in due_ids %}{% set x = (due|selectattr('id','equalto',b.id)|first) %}<span class="chip {{ 'stop' if b.due_date and b.due_date < today else 'warn' }}">{{ x.due|inr }} due</span>{% else %}<span class="chip go">Paid</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="8" class="empty">No bills in these dates. <a href="{{ url_for('purchases.new_bill') }}">Add the first bill</a>.</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, csrf with context %}{% from "_head.html" import head %}{% block title %}Custom reports{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('chart', '--c-reports', 'Custom reports', 'Choose what, which dates, which columns and how to group — then download or save it.') }}</div>
+{% set cols = DATASETS[spec.ds][2] %}
+<div class="split">
+<section class="section" style="--sc:var(--c-reports)"><header><h2>Build a report</h2></header><div class="body">
+<form method="get" id="rb"><div class="fields">
+<div class="wide"><label>What</label><select name="ds" onchange="document.querySelectorAll('#rb [name=cols]').forEach(function(c){c.checked=false});this.form.submit()">{% for k, v in DATASETS.items() %}<option value="{{ k }}" {{ 'selected' if k == spec.ds }}>{{ v[0] }}</option>{% endfor %}</select></div>
+<div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div>
+<div><label>Group by</label><select name="group">{% for g, l in GROUPS %}<option value="{{ g }}" {{ 'selected' if g == spec.group }}>{{ l }}</option>{% endfor %}{% for c, l, t in cols if t == 'text' %}<option value="{{ c }}" {{ 'selected' if c == spec.group }}>{{ l }}</option>{% endfor %}</select></div>
+<div><label>Search</label><input name="q" value="{{ spec.q }}" placeholder="any word"></div>
+<div><label>Sort by</label><select name="sort">{% for c, l, t in cols %}<option value="{{ c }}" {{ 'selected' if c == spec.sort }}>{{ l }}</option>{% endfor %}</select></div>
+<div><label>Order</label><select name="desc"><option value="">Oldest / smallest first</option><option value="1" {{ 'selected' if spec.desc }}>Newest / largest first</option></select></div>
+<div class="wide"><label>Columns</label><div class="btnrow">{% for c, l, t in cols %}<label class="chip" style="cursor:pointer"><input type="checkbox" name="cols" value="{{ c }}" {{ 'checked' if c in spec.cols }}> {{ l }}</label>{% endfor %}</div></div></div>
+<p class="btnrow" style="margin-top:12px"><button class="btn">Show report</button>{% if res %}<button class="btn secondary" name="fmt" value="xlsx">Excel</button><button class="btn secondary" name="fmt" value="csv">CSV</button>{% endif %}</p></form>
+{% if res %}<details class="add"><summary>Save this report</summary><div class="body"><form method="post" action="{{ url_for('custom.save') }}" class="formrow">{{ hidden() }}
+<input type="hidden" name="ds" value="{{ spec.ds }}">{% for c in spec.cols %}<input type="hidden" name="cols" value="{{ c }}">{% endfor %}<input type="hidden" name="group" value="{{ spec.group }}"><input type="hidden" name="q" value="{{ spec.q }}"><input type="hidden" name="sort" value="{{ spec.sort }}"><input type="hidden" name="desc" value="{{ '1' if spec.desc }}">
+<div><label>Name</label><input name="name" required></div><div><label>Open it for the last … days</label><input name="days" value="{{ (end - start).days or 30 }}" inputmode="numeric"></div><div style="flex:0"><button class="btn small">Save</button></div></form></div></details>{% endif %}
+</div></section>
+<section class="section"><header><h2>Saved reports</h2></header><div class="body flush tablewrap"><table><tbody>
+{% for s in saved %}<tr><td><a href="{{ url_for('custom.open_saved', rid=s.id) }}"><b>{{ s.name }}</b></a><br><small>{{ DATASETS[s.spec.ds][0] if s.spec.ds in DATASETS else '' }} · last {{ s.spec.days }} days</small></td>
+<td class="actions keep"><form method="post" action="{{ url_for('custom.delete', rid=s.id) }}" data-confirm="Remove '{{ s.name }}'?">{{ csrf() }}<button class="linkbtn">Remove</button></form></td></tr>
+{% else %}<tr><td class="empty">Nothing saved yet.</td></tr>{% endfor %}</tbody></table></div></section></div>
+{% if res %}<section class="section" style="--sc:var(--c-reports)"><header><h2>{{ res.title }} · {{ start|d }} – {{ end|d }}</h2><small>{{ res.rows|length }} row(s){% if res.rows|length >= 20000 %} — first 20,000{% endif %}</small></header>
+<div class="body flush tablewrap"><table><thead><tr>{% for c, l, t in res.heads %}<th class="{{ 'num' if t in ('num','money') }}">{{ l }}</th>{% endfor %}</tr></thead><tbody>
+{% for r in res.rows[:2000] %}<tr>{% for c, l, t in res.heads %}<td class="{{ 'num' if t in ('num','money') }}">{% set v = r[c] %}{% if v is none %}{% elif t == 'money' %}{{ v|inr }}{% elif t == 'date' %}{{ v|d }}{% elif t == 'num' %}{{ v|qty if v is not string else v }}{% else %}{{ v }}{% endif %}</td>{% endfor %}</tr>
+{% else %}<tr><td colspan="{{ res.heads|length }}" class="empty">Nothing matches.</td></tr>{% endfor %}
+{% if res.rows %}<tr>{% for c, l, t in res.heads %}<td class="{{ 'num' if t in ('num','money') }}"><b>{% if loop.first %}Total{% elif c in res.totals and c not in ('rate','opening','closing') %}{{ res.totals[c]|inr if t == 'money' else res.totals[c]|qty }}{% endif %}</b></td>{% endfor %}</tr>{% endif %}</tbody></table></div>
+{% if res.rows|length > 2000 %}<div class="body"><p class="hint">Showing 2,000 rows here. Excel / CSV has all {{ res.rows|length }}.</p></div>{% endif %}</section>{% endif %}
+{% endblock %}

@@ -24,6 +24,7 @@ PARTY_KIND_LABEL = {
     "opening": "Opening balance", "fuel": "Fuel on credit", "lube": "Lube on credit",
     "cash_advance": "Cash given to driver", "payment": "Payment received",
     "discount": "Discount", "adjustment": "Adjustment", "closing_credit": "HSD on credit (Daily Closing)",
+    "bowser": "Bowser delivery", "tanker_sale": "Tanker sale", "interest": "Interest on overdue",
 }
 
 
@@ -204,8 +205,12 @@ def compute_day(cur, d):
 
     lube_total = lube_cash + lube_credit
     gross_sale = fuel_total + lube_total
+    # the accounts & stock books: vendor payments, hand loans, bowser, loyalty, tanker / store cash sales
+    from .books import counter_lines
+    other_lines = counter_lines(cur, d)
+    other_net = sum((x["amount"] for x in other_lines), ZERO)
     expected_cash = (gross_sale - credit_fuel - credit_lube - digital_total
-                     + payments_drawer - cash_advance - exp_counter - staff_cash)
+                     + payments_drawer - cash_advance - exp_counter - staff_cash + other_net)
 
     cur.execute("SELECT * FROM days WHERE business_date=%s", (d,))
     day = cur.fetchone()
@@ -253,6 +258,7 @@ def compute_day(cur, d):
         "payments_drawer": money(payments_drawer),
         "expenses": expenses, "exp_counter": money(exp_counter), "exp_other": money(exp_other),
         "staff_pay": staff_pay, "staff_cash": money(staff_cash),
+        "other_lines": other_lines, "other_net": money(other_net),
         "expected_cash": money(expected_cash), "counted_cash": counted,
         "difference": money(difference) if difference is not None else None,
         "warnings": warnings,
@@ -267,7 +273,8 @@ def snapshot_of(t):
         "gross_sale": str(t["gross_sale"]), "digital_total": str(t["digital_total"]),
         "credit_total": str(t["credit_total"]), "payments_total": str(t["payments_total"]),
         "cash_advance": str(t["cash_advance"]), "exp_counter": str(t["exp_counter"]),
-        "staff_cash": str(t["staff_cash"]), "expected_cash": str(t["expected_cash"]),
+        "staff_cash": str(t["staff_cash"]), "other_net": str(t.get("other_net", 0)),
+        "expected_cash": str(t["expected_cash"]),
         "counted_cash": str(t["counted_cash"]) if t["counted_cash"] is not None else None,
         "difference": str(t["difference"]) if t["difference"] is not None else None,
     }
@@ -516,6 +523,23 @@ def avg_daily_sale(cur, fuel_code, upto, days=7):
 
 
 # ------------------------------------------------------------------ ranges (reports, charts)
+# net counter cash from the accounts & stock books per date (same rules as books.counter_lines)
+COUNTER_NET_SQL = """
+SELECT d, SUM(a) AS a FROM (
+  SELECT business_date AS d, -debit AS a FROM vendor_txns
+   WHERE counter AND NOT voided AND kind='payment' AND business_date BETWEEN %s AND %s
+  UNION ALL SELECT business_date, CASE WHEN kind IN ('returned','taken') THEN amount ELSE -amount END FROM hand_loan_txns
+   WHERE counter AND NOT voided AND business_date BETWEEN %s AND %s
+  UNION ALL SELECT business_date, CASE WHEN kind='fill' THEN -amount ELSE amount END FROM bowser_moves
+   WHERE NOT voided AND (kind='fill' OR counter) AND business_date BETWEEN %s AND %s
+  UNION ALL SELECT business_date, -value FROM loyalty_txns
+   WHERE counter AND NOT voided AND kind='redeem' AND business_date BETWEEN %s AND %s
+  UNION ALL SELECT business_date, amount FROM tanker_sales
+   WHERE counter AND NOT voided AND business_date BETWEEN %s AND %s
+  UNION ALL SELECT business_date, amount FROM store_moves
+   WHERE counter AND NOT voided AND kind='sale' AND business_date BETWEEN %s AND %s
+) x GROUP BY d"""
+
 def range_summary(cur, start, end):
     """Per-day totals for a date range using a few grouped queries.
     Same formula as compute_day; legacy (imported) days use their stored totals."""
@@ -556,8 +580,9 @@ def range_summary(cur, start, end):
             WHERE NOT voided AND pay_mode='Cash from counter' AND business_date BETWEEN %s AND %s
             GROUP BY business_date""")
     days = by_date("SELECT business_date AS d, * FROM days WHERE business_date BETWEEN %s AND %s")
+    other = by_date(COUNTER_NET_SQL, (start, end) * 6)
 
-    dates = sorted(set(fuel_rows) | set(lube) | set(digital) | set(party) | set(exp) | set(staffc) | set(days) | set(declared))
+    dates = sorted(set(fuel_rows) | set(lube) | set(digital) | set(party) | set(exp) | set(staffc) | set(days) | set(declared) | set(other))
     out = []
     for d in dates:
         day = days.get(d)
@@ -594,7 +619,8 @@ def range_summary(cur, start, end):
         et = Decimal(exp[d]["total"]) if d in exp else ZERO
         sc = Decimal(staffc[d]["a"]) if d in staffc else ZERO
         gross = fuel_total + lc + lcr
-        expected = gross - cf - cl - dg + pd - ca - ec - sc
+        on = Decimal(other[d]["a"]) if d in other else ZERO
+        expected = gross - cf - cl - dg + pd - ca - ec - sc + on
         counted = Decimal(day["counted_cash"]) if day and day["counted_cash"] is not None else None
         out.append({"date": d, "status": day["status"] if day else "open", "legacy": False,
                     "qty": {k: q for k, (q, _) in f.items()}, "fuel_total": money(fuel_total),

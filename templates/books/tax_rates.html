@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}Tax rates{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('cog', '--c-settings', 'Tax rates', 'VAT % of each fuel and GST / HSN of each lube product') }}</div>
+<form method="post" action="{{ url_for('taxes.rates') }}">{{ hidden(url_for('taxes.index')) }}
+<section class="section"><header><h2>VAT on fuel (state)</h2></header><div class="body"><div class="fields">
+{% for f in fuels %}<div><label>{{ f.name }} VAT %</label><input name="vat_{{ f.code }}" value="{{ f.vat_rate }}" inputmode="decimal"></div>{% endfor %}</div></div></section>
+<section class="section"><header><h2>Lube GST</h2></header><div class="body flush tablewrap"><table><thead><tr><th>Product</th><th>HSN</th><th>GST %</th></tr></thead><tbody>
+{% for p in lubes %}<tr><td>{{ p.name }}</td><td><input name="hsn_{{ p.id }}" value="{{ p.hsn }}" style="max-width:140px"></td><td><input name="gst_{{ p.id }}" value="{{ p.gst_rate }}" style="max-width:90px"></td></tr>{% else %}<tr><td colspan="3" class="empty">No lube products.</td></tr>{% endfor %}</tbody></table></div>
+<div class="body"><p class="hint">Store items' GST is set on each item in Warehouse.</p><button class="btn">Save rates</button></div></section></form>
+{% endblock %}

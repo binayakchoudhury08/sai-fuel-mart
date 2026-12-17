@@ -28,6 +28,14 @@ FEATURES = {
     "digital": ("Digital Collection report", ("reports.digital",)),
     "salary": ("Salary sheet", ("staff.salary",)),
     "proofs": ("Photo proofs (dip / nozzle)", ("proofs.",)),
+    "purchases": ("Purchase bill book & vendors", ("purchases.",)),
+    "warehouse": ("Warehouse (store items)", ("store.",)),
+    "bowser": ("Bowser", ("bowser.",)),
+    "tanker_sales": ("Tanker sales & e-way bills", ("tanker.",)),
+    "bank": ("Bank statements & POS settlement", ("bank.",)),
+    "hand_loans": ("Hand loans", ("loans.",)),
+    "loyalty": ("Loyalty programme", ("loyalty.",)),
+    "notify": ("SMS & e-mail", ("notify.",)),
 }
 # a new client pump starts with these switched off (they need extra setup: own Tally workbook, own keys …)
 CLIENT_OFF_BY_DEFAULT = ("tally", "whatsapp")
@@ -287,6 +295,17 @@ ENV_GROUPS = [
         ("WA_OWNERS", "feature", "pump:wa_owners", "Who may use the assistant: number with 91, colon, website login.",
          "e.g. 919876543210:owner,919812345678:manager"),
         ("WA_WABA_ID", "optional", None, "WhatsApp Business Account ID (for message templates).", "Meta → WhatsApp → API Setup."),
+    ]},
+    {"key": "notify", "title": "SMS & e-mail (receipts, statements, morning alerts)", "feature": ("notify",), "items": [
+        ("SMTP_HOST", "optional", None, "E-mail server.", "Gmail: smtp.gmail.com"),
+        ("SMTP_PORT", "optional", None, "E-mail port (587 normally, 465 for SSL).", "587"),
+        ("SMTP_USER", "optional", None, "E-mail login.", "The pump's Gmail address."),
+        ("SMTP_PASSWORD", "optional", None, "E-mail password. Never share.", "Gmail → Google account → Security → App passwords."),
+        ("SMTP_FROM", "optional", None, "Sender shown on e-mails.", "e.g. Sai Fuel Mart <pump@gmail.com>"),
+        ("SMS_PROVIDER", "optional", None, "fast2sms, or url for any other SMS provider.", "fast2sms"),
+        ("SMS_API_KEY", "optional", None, "SMS provider key. Never share.", "Fast2SMS → Dev API → API key."),
+        ("SMS_URL", "optional", None, "Only with SMS_PROVIDER=url: the provider's send link with {to}, {text}, {key}.",
+         "From the SMS provider."),
     ]},
     {"key": "tank", "title": "Tank gauge sync (ATG bookmarklet)", "feature": None, "items": [
         ("TANK_SYNC_SECRET", "optional", "gen:tank", "Lets the tank gauge page send readings.", "Generated for this pump."),

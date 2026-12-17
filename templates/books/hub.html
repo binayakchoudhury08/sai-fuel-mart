@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% from "_head.html" import head %}{% from "_modules.html" import allowed with context %}{% block title %}Accounts &amp; Stock{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('wallet', '--c-accounts', 'Accounts & Stock', 'Every book of the pump, linked to Daily Closing and Credit Transport.') }}</div>
+{% set C = [
+ ('purchases.index','purchases','Purchase bill book','--c-accounts', k.purchases|inr, k.bills ~ ' bills this month'),
+ ('purchases.vendors','purchases','Vendors','--c-accounts', k.owe_vendors|inr, ('past due ' ~ (k.vendor_overdue|inr)) if k.vendor_overdue else 'you owe in all'),
+ ('receipts.index','payments','Transport receipts','--c-transport', k.to_receive|inr, 'to receive · ' ~ (k.received|inr) ~ ' in this month'),
+ ('store.index','warehouse','Warehouse','--c-lube', k.stock_value|inr, (k.low ~ ' item(s) low') if k.low else 'stock value'),
+ ('bowser.index','bowser','Bowser','--c-tanks', (k.bowser_l|qty) ~ ' L', 'delivered this month'),
+ ('tanker.index','tanker_sales','Tanker sales','--c-tanks', k.tanker_a|inr, (k.tanker_l|qty) ~ ' L this month'),
+ ('tanker.eway','tanker_sales','E-way bills','--c-tanks', k.ewb, 'drafts to upload'),
+ ('bank.index','bank','Bank & POS','--c-accounts', k.bank_open, 'lines not matched'),
+ ('loans.index','hand_loans','Hand loans','--c-accounts', k.loans_out|inr, 'people owe · we owe ' ~ (k.loans_in|inr)),
+ ('loyalty.index','loyalty','Loyalty','--c-proofs', k.members, 'members · ' ~ (k.points|qty) ~ ' points open'),
+ ('taxes.index','reports','GST & VAT','--c-reports', '₹', 'monthly tax summary'),
+ ('custom.index','reports','Custom reports','--c-reports', '⚙', 'build your own report'),
+ ('notify.index','notify','SMS & e-mail','--c-proofs', '✉', 'receipts, statements, alerts'),
+] %}
+<div class="hubgrid">{% for e, perm, title, col, big, small in C if allowed(perm)|trim != '' and ep_on(e) %}
+<a class="hubcard" href="{{ url_for(e) }}" style="--mc:var({{ col }})"><h3>{{ title }}</h3><span class="big">{{ big }}</span><small>{{ small }}</small></a>{% endfor %}</div>
+<section class="section" style="--sc:var(--c-closing)"><header><h2>Today's counter cash from these books</h2><a class="btn small secondary" href="{{ url_for('day.day_today') }}">Daily Closing</a></header>
+<div class="body flush tablewrap"><table><tbody>{% for x in today_lines %}<tr><td><span class="chip">{{ x.group }}</span></td><td><a href="{{ x.link }}">{{ x.label }}</a></td><td class="num {{ 'pos' if x.amount > 0 else 'neg' }}">{{ '+' if x.amount > 0 else '−' }}{{ (x.amount|abs)|inr }}</td></tr>
+{% else %}<tr><td class="empty">Nothing from these books went in or out of the counter today.</td></tr>{% endfor %}
+{% if today_lines %}<tr><td></td><td><b>Net into the counter</b></td><td class="num"><b>{{ k.today_net|inr }}</b></td></tr>{% endif %}</tbody></table></div>
+<div class="body"><p class="hint">These lines are already counted in today's “Cash expected” in Daily Closing.</p></div></section>
+{% endblock %}

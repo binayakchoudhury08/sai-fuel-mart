@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden, void with context %}{% from "_head.html" import head %}{% block title %}{{ p.name }}{% endblock %}
+{% block content %}
+{% include "books/_tabs.html" %}
+<div class="pagehead">{{ head('rupee', '--c-accounts', p.name, 'Hand loan' ~ (' · ' ~ p.mobile if p.mobile else '')) }}<div class="btnrow"><a class="btn secondary" href="{{ url_for('loans.index') }}">All hand loans</a></div></div>
+<div class="stats"><div><b class="{% if bal > 0 %}neg{% endif %}">{{ (bal|abs)|inr }}</b><span>{{ 'Owes the pump' if bal > 0 else ('The pump owes' if bal < 0 else 'Settled') }}</span></div></div>
+<div class="split">
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>Entries</h2></header><div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>What</th><th>From / into</th><th class="num">Amount</th><th class="num">Balance</th><th></th></tr></thead><tbody>
+{% for t in txns %}<tr class="{% if t.voided %}void{% endif %}"><td>{{ t.business_date|d }}</td><td>{{ KIND[t.kind][0] }}{% if t.due_date %}<br><small>return by {{ t.due_date|d }}</small>{% endif %}{% if t.remarks %}<br><small>{{ t.remarks }}</small>{% endif %}</td>
+<td>{{ t.pay_mode }}</td><td class="num">{{ t.amount|inr }}</td><td class="num">{{ t.running|inr }}</td>
+<td class="actions keep">{% if not t.voided and can('cancel_entries') %}{{ void(url_for('loans.void', tid=t.id)) }}{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="section"><header><h2>New entry</h2></header><div class="body"><form method="post" action="{{ url_for('loans.entry') }}">{{ hidden(request.full_path) }}<input type="hidden" name="loan_id" value="{{ p.id }}"><div class="fields">
+<div class="wide"><label>What happened</label><select name="kind">{% for k, v in KIND.items() %}<option value="{{ k }}" {{ 'selected' if (bal > 0 and k == 'returned') or (bal < 0 and k == 'repaid') }}>{{ v[0] }} — {{ v[1] }}</option>{% endfor %}</select></div>
+<div><label>Amount (₹)</label><input name="amount" inputmode="decimal" required value="{{ (bal|abs) if bal else '' }}"></div>
+<div><label>Money from / into</label><select name="pay_mode">{% for m in MODES %}<option>{{ m }}</option>{% endfor %}</select></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div><div><label>Return by</label><input type="date" name="due_date"></div>
+<div class="wide"><label>Remarks</label><input name="remarks"></div></div><p><button class="btn">Save</button></p></form></div></section></div>
+{% endblock %}

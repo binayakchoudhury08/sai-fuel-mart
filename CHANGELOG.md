@@ -1,3 +1,25 @@
+## 4.0.0 — Accounts & Stock books
+
+New sidebar section **Accounts & Stock** (each book can be switched off per pump in FleetPump):
+- **Purchase bill book + Vendors**: bills with lines (fuel / lube / store / expense), GST worked out on the server; lube lines add
+  lube stock, store lines add warehouse stock, a fuel bill links to its tanker receipt. Vendor ledger with payments, debit notes,
+  adjustments, unpaid bills oldest first, due dates, statement PDF / Excel, purchase register Excel.
+- **Credit Transport Receipts**: a separate page to receive money from transporters (saved as normal party payments, so they
+  show in Daily Closing), who owes / who is overdue, receipt by WhatsApp / SMS.
+- **Interest on credit sales**: free days + yearly rate per party; interest only on the unpaid part after the free days, never on
+  interest, never twice for the same day; charge one party or everybody.
+- **Warehouse**: store items at named places — arrive, issue, sell (counter cash / credit / bank), transfer, shelf count, low-stock alert.
+- **Bowser**: fill from the nozzle, deliver (credit on the party's account / counter cash / bank), dip check with gain or loss.
+- **Tanker sales**: a load sold direct (tanks untouched), loading and delivery figures, transit loss, freight, margin.
+- **E-way bills**: drafts from a tanker sale or typed, downloaded as one JSON for the portal's bulk upload, EWB number written back.
+- **Bank & POS**: upload the bank statement (Excel / CSV); lines match digital collections (net of MDR), party and vendor bank
+  payments, cash deposits and charges by themselves; POS / UPI settlement per day with charges and what is missing.
+- **Hand loans**, **Loyalty programme** (points per litre, redeem at the counter), **GST & VAT** (VAT on fuel, B2B, B2C, HSN,
+  input GST, Excel), **Custom reports** (14 data sets, columns, grouping, search, Excel / CSV, saved reports),
+  **SMS & e-mail** (payment receipts, balance SMS, statement PDF by e-mail, owner's morning alerts, log).
+- **Daily Closing**: every counter-cash movement from these books (vendor paid from the counter, hand loans, bowser fill and cash
+  sales, loyalty redemptions, tanker / store cash sales) is a line in "Cash expected"; the database blocks them on locked days.
+
 ## 3.28.22 — Move a whole day to another date
 
 - A day entered on the wrong date (e.g. 9 Dec's closing saved as 10 Dec) moves to the right date in one step:
