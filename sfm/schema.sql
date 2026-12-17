@@ -801,6 +801,67 @@ CREATE TABLE IF NOT EXISTS pump.fleet_unlocks (
     used_by     TEXT,
     reason      TEXT
 );
+-- FleetPump business: owner accounts (single pump or several pumps), licence renewal codes, invoices
+CREATE TABLE IF NOT EXISTS pump.fleet_owners (
+    id          SERIAL PRIMARY KEY,
+    kind        TEXT NOT NULL DEFAULT 'single' CHECK (kind IN ('single','multi')),
+    name        TEXT NOT NULL,
+    phone       TEXT NOT NULL DEFAULT '',
+    email       TEXT NOT NULL DEFAULT '',
+    area        TEXT NOT NULL DEFAULT '',
+    address     TEXT NOT NULL DEFAULT '',
+    gstin       TEXT NOT NULL DEFAULT '',
+    notes       TEXT NOT NULL DEFAULT '',
+    planned     INTEGER NOT NULL DEFAULT 1,
+    username    TEXT NOT NULL DEFAULT '',
+    pw_hash     TEXT NOT NULL DEFAULT '',
+    pw_enc      TEXT NOT NULL DEFAULT '',
+    login_at    TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS owner_id INTEGER;
+ALTER TABLE pump.users ADD COLUMN IF NOT EXISTS fleet_owner_id INTEGER;
+CREATE TABLE IF NOT EXISTS pump.fleet_renewals (
+    id          SERIAL PRIMARY KEY,
+    pump_id     INTEGER NOT NULL,
+    months      INTEGER NOT NULL DEFAULT 12,
+    code_hash   TEXT NOT NULL,
+    code_hint   TEXT NOT NULL DEFAULT '',
+    invoice_id  INTEGER,
+    created_by  TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    used_at     TIMESTAMPTZ,
+    used_by     TEXT,
+    new_until   DATE
+);
+CREATE TABLE IF NOT EXISTS pump.fleet_invoices (
+    id           SERIAL PRIMARY KEY,
+    number       TEXT NOT NULL UNIQUE,
+    inv_date     DATE NOT NULL DEFAULT CURRENT_DATE,
+    due_date     DATE,
+    owner_id     INTEGER,
+    bill_to      TEXT NOT NULL DEFAULT 'owner',      -- owner | pump
+    bill_name    TEXT NOT NULL,
+    bill_address TEXT NOT NULL DEFAULT '',
+    bill_phone   TEXT NOT NULL DEFAULT '',
+    bill_gstin   TEXT NOT NULL DEFAULT '',
+    gst_mode     TEXT NOT NULL DEFAULT 'none',       -- none | cgst_sgst | igst
+    gst_rate     NUMERIC(5,2) NOT NULL DEFAULT 0,
+    lines        JSONB NOT NULL DEFAULT '[]'::jsonb, -- [{desc, pump_id, qty, rate, discount}]
+    subtotal     NUMERIC(14,2) NOT NULL DEFAULT 0,
+    discount     NUMERIC(14,2) NOT NULL DEFAULT 0,
+    taxable      NUMERIC(14,2) NOT NULL DEFAULT 0,
+    gst_amount   NUMERIC(14,2) NOT NULL DEFAULT 0,
+    total        NUMERIC(14,2) NOT NULL DEFAULT 0,
+    paid         NUMERIC(14,2) NOT NULL DEFAULT 0,
+    payments     JSONB NOT NULL DEFAULT '[]'::jsonb,
+    renew_months INTEGER NOT NULL DEFAULT 12,
+    renewed      BOOLEAN NOT NULL DEFAULT FALSE,
+    notes        TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL DEFAULT 'unpaid',     -- unpaid | part | paid | cancelled
+    created_by   TEXT NOT NULL DEFAULT '',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 CREATE TABLE IF NOT EXISTS pump.fleet_key_changes (
     id        SERIAL PRIMARY KEY,
     pump_id   INTEGER NOT NULL,

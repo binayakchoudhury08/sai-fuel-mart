@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Invoices — FleetPump{% endblock %}
+{% block content %}{% include "fleet/_ui.html" %}
+<div class="fu-head"><div class="grow"><h1>Invoices</h1><p>Your own prices and discounts · with or without GST · bill to the pump or to the owner</p></div>
+<a class="btn" href="{{ url_for('fleet.invoice_new') }}">➕ New invoice</a></div>
+<div class="fu-kpis">
+<div class="fu-kpi" style="--k:var(--brand)"><small>Billed</small><b>₹{{ '{:,.0f}'.format(billed) }}</b></div>
+<div class="fu-kpi" style="--k:var(--go)"><small>Received</small><b>₹{{ '{:,.0f}'.format(got) }}</b></div>
+<div class="fu-kpi" style="--k:var(--stop)"><small>Due</small><b>₹{{ '{:,.0f}'.format(due) }}</b></div>
+<div class="fu-kpi" style="--k:var(--c-transport)"><small>Invoices</small><b>{{ rows|length }}</b></div>
+</div>
+<section class="section"><header><h2>All invoices</h2><input type="search" id="iq" placeholder="Search…" style="max-width:240px"></header><div class="body">
+{% if rows %}<div class="tablewrap"><table id="itab"><thead><tr><th>No.</th><th>Date</th><th>Bill to</th><th>GST</th><th class="num">Total</th><th class="num">Paid</th><th>Status</th></tr></thead><tbody>
+{% for i in rows %}<tr data-t="{{ (i.number ~ ' ' ~ i.bill_name ~ ' ' ~ (i.owner or ''))|lower }}"><td><a href="{{ url_for('fleet.invoice', iid=i.id) }}"><b>{{ i.number }}</b></a></td><td>{{ i.inv_date.strftime('%d %b %Y') }}</td>
+<td>{{ i.bill_name }}<br><small class="muted">{{ 'pump' if i.bill_to == 'pump' else 'owner' }}{% if i.owner and i.owner != i.bill_name %} · {{ i.owner }}{% endif %}</small></td>
+<td>{{ 'No GST' if i.gst_mode == 'none' else (('CGST+SGST ' if i.gst_mode == 'cgst_sgst' else 'IGST ') ~ ('%g' % i.gst_rate) ~ '%') }}</td>
+<td class="num">₹{{ '{:,.2f}'.format(i.total) }}</td><td class="num">₹{{ '{:,.2f}'.format(i.paid) }}</td>
+<td><span class="fu-tag {{ 'go' if i.status == 'paid' else 'warn' if i.status == 'part' else 'stop' if i.status == 'unpaid' else '' }}">{{ i.status }}</span></td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="hint">No invoices yet. Press “New invoice”.</p>{% endif %}</div></section>
+<section class="section"><details {{ 'open' if not seller.address }}><summary class="body" style="cursor:pointer"><b>🏷 Your billing details</b> <small class="muted">(printed on every invoice)</small></summary>
+<form method="post" class="body">{{ hidden() }}<div class="fields">
+{% for k, label in [('name','Business name'),('address','Address'),('phone','Phone'),('email','Email'),('gstin','GSTIN (if registered)'),('state','State (for GST: e.g. Odisha, 21)'),('upi','UPI ID'),('bank','Bank details (A/c, IFSC)'),('terms','Terms / note on invoice')] %}
+<div><label>{{ label }}</label><input name="{{ k }}" value="{{ seller.get(k, '') }}"></div>{% endfor %}</div>
+<p class="btnrow" style="margin-top:10px"><button class="btn small">Save</button></p></form></details></section>
+<script>(function(){var q=document.getElementById("iq");if(!q)return;q.oninput=function(){var t=q.value.toLowerCase();document.querySelectorAll("#itab tbody tr").forEach(function(r){r.hidden=t&&r.dataset.t.indexOf(t)<0})}})()</script>
+{% endblock %}

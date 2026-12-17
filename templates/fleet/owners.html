@@ -1,0 +1,31 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Owners — FleetPump{% endblock %}
+{% block content %}{% include "fleet/_ui.html" %}
+<div class="fu-head"><div class="grow"><h1>Owners</h1><p>Every pump belongs to an owner account — one pump, or several pumps under one owner.</p></div>
+<div class="btnrow"><a class="btn secondary" href="{{ url_for('fleet.owner_new') }}">🏢 Owner with several pumps</a><a class="btn" href="{{ url_for('fleet.new', kind='single') }}">⛽ Single pump owner</a></div></div>
+<div class="fu-kpis">
+<div class="fu-kpi" style="--k:var(--brand-2)"><small>Owners with several pumps</small><b>{{ multi|length }}</b></div>
+<div class="fu-kpi" style="--k:var(--brand)"><small>Single pump owners</small><b>{{ single|length }}</b></div>
+<div class="fu-kpi" style="--k:var(--c-transport)"><small>Pumps in all</small><b>{{ (multi|sum(attribute='pumps')) + (single|sum(attribute='pumps')) + loose|length }}</b></div>
+<div class="fu-kpi" style="--k:var(--warn)"><small>Due on invoices</small><b>₹{{ '{:,.0f}'.format(due) }}</b></div>
+</div>
+{% macro owner_card(o) %}
+<div class="fu-card"><div class="fu-row" style="justify-content:space-between"><h3>{{ o.name }}</h3><span class="fu-tag {{ 'info' if o.kind == 'multi' else '' }}">{{ (o.pumps ~ ' pumps') if o.kind == 'multi' else 'single pump' }}</span></div>
+<div class="meta">{{ o.area or '—' }}{% if o.phone %} · {{ o.phone }}{% endif %}</div>
+<div class="fu-row">
+{% if o.username %}<span class="fu-tag go">login {{ o.username }}</span>{% else %}<span class="fu-tag warn">no login yet</span>{% endif %}
+<span class="fu-tag {{ 'go' if o.live == o.pumps and o.pumps else 'warn' }}">{{ o.live }}/{{ o.pumps }} live</span>
+{% if o.kind == 'multi' and o.pumps < o.planned %}<span class="fu-tag warn">{{ o.planned - o.pumps }} pump(s) still to add</span>{% endif %}
+{% if o.first_end %}{% set l = (o.first_end - today).days %}<span class="fu-tag {{ 'stop' if l < 0 else 'warn' if l <= 30 else '' }}">licence {{ o.first_end.strftime('%d %b %Y') }}</span>{% endif %}
+{% if o.due > 0 %}<span class="fu-tag stop">₹{{ '{:,.0f}'.format(o.due) }} due</span>{% endif %}</div>
+<ul style="margin:0;padding-left:18px;font-size:14px">{% for p in by.get(o.id, []) %}<li><a href="{{ url_for('fleet.pump', pid=p.id) }}">{{ p.name }}</a> <small class="muted">{{ p.place }}</small></li>{% endfor %}</ul>
+<div class="btnrow" style="margin-top:auto"><a class="btn small" href="{{ url_for('fleet.owner', oid=o.id) }}">Open</a><a class="btn small secondary" href="{{ url_for('fleet.invoice_new', owner=o.id) }}">Invoice</a></div></div>
+{% endmacro %}
+<section class="section"><header><h2>🏢 Owners with several pumps</h2></header><div class="body">
+{% if multi %}<div class="fu-cards">{% for o in multi %}{{ owner_card(o) }}{% endfor %}</div>{% else %}<p class="hint">None yet.</p>{% endif %}</div></section>
+<section class="section"><header><h2>⛽ Single pump owners</h2></header><div class="body">
+{% if single %}<div class="fu-cards">{% for o in single %}{{ owner_card(o) }}{% endfor %}</div>{% else %}<p class="hint">None yet.</p>{% endif %}</div></section>
+{% if loose %}<section class="section"><header><h2>Pumps without an owner account</h2><small>older pumps — give each an owner account</small></header><div class="body">
+{% for p in loose %}<form method="post" action="{{ url_for('fleet.pump_make_owner', pid=p.id) }}" class="btnrow" style="flex-wrap:wrap;margin-bottom:8px">{{ hidden() }}<b style="min-width:160px">{{ p.name }}</b>
+<select name="owner_id"><option value="">Its own account (single pump)</option>{% for o in multi + single %}<option value="{{ o.id }}">Join {{ o.name }}</option>{% endfor %}</select><button class="btn small">Save</button></form>{% endfor %}
+</div></section>{% endif %}
+{% endblock %}

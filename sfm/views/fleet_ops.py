@@ -79,10 +79,10 @@ def _password(name):
 
 
 def prepare_new(cur, pid, name):
-    """Right after Generate: a Gmail suggestion with a password, and the owner's login (FleetPump + the pump site)."""
+    """Right after Generate: a Gmail suggestion with a password. The owner's login is made later, on the owner page,
+    once every pump of that owner has its Vercel link (fleet_biz.owner_login)."""
     gpw = _password(name)
     cur.execute("UPDATE fleet_pumps SET gmail=%s, gmail_pw_enc=%s WHERE id=%s", (gmail_ideas(name)[0], seal(gpw), pid))
-    make_owner_login(cur, pid, name)
 
 
 def make_owner_login(cur, pid, name, reset=False):
@@ -324,10 +324,22 @@ def unlock_code(pid):
 # ------------------------------------------------------------------ the owner's own page
 def _my_pump(cur):
     u = current_user() or {}
+    if u.get("fleet_owner_id"):
+        pid = request.values.get("pump", type=int)
+        cur.execute("SELECT id FROM fleet_pumps WHERE owner_id=%s ORDER BY id", (u["fleet_owner_id"],))
+        mine = [r["id"] for r in cur.fetchall()]
+        if pid not in mine:
+            abort(404)
+        return _pump(cur, pid)
     pid = u.get("fleet_pump_id")
     if not pid:
         abort(404)
     return _pump(cur, pid)
+
+
+def _my_url(p, anchor=""):
+    u = current_user() or {}
+    return url_for("fleet.my", pump=p["id"] if u.get("fleet_owner_id") else None) + anchor
 
 
 def _unlocked(pid):
@@ -339,6 +351,10 @@ def _unlocked(pid):
 def my():
     if not is_master():
         abort(404)
+    u = current_user() or {}
+    if u.get("fleet_owner_id") and not request.args.get("pump"):
+        from .fleet_biz import my_owner_page
+        return my_owner_page(u["fleet_owner_id"])
     with db.tx() as cur:
         p = _my_pump(cur)
         kit = _ensure_kit(cur, p)
@@ -374,7 +390,7 @@ def my_unlock():
     session[f"unlock_{p['id']}"] = time.time() + UNLOCK_MINUTES * 60
     session[f"unlock_reason_{p['id']}"] = reason[:300]
     flash(f"Keys unlocked for {UNLOCK_MINUTES} minutes.", "success")
-    return redirect(url_for("fleet.my") + "#keys")
+    return redirect(_my_url(p, "#keys"))
 
 
 @bp.route("/my/keys", methods=["POST"])
@@ -406,7 +422,7 @@ def my_keys():
             note = _sync_vercel(cur, p, keys) if p["vercel_project"] else ""
     session.pop(f"unlock_{p['id']}", None)
     flash(f"Saved ({len(changed)} changed). The keys are locked again. {note}", "success")
-    return redirect(url_for("fleet.my") + "#keys")
+    return redirect(_my_url(p, "#keys"))
 
 
 @bp.route("/my/lock", methods=["POST"])
@@ -416,4 +432,4 @@ def my_lock():
         claim_form_token(cur)
         p = _my_pump(cur)
     session.pop(f"unlock_{p['id']}", None)
-    return redirect(url_for("fleet.my"))
+    return redirect(_my_url(p))

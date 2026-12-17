@@ -105,8 +105,22 @@ def self_features():
 def new():
     _master_only()
     if request.method == "GET":
+        oid = request.args.get("owner", type=int)
+        kind = request.args.get("kind")
+        if not oid and kind not in ("single", "existing"):
+            return render_template("fleet/start.html")              # first: one pump, or several pumps of one owner?
+        o, n = None, 0
+        if oid:
+            with db.tx() as cur:
+                cur.execute("SELECT * FROM fleet_owners WHERE id=%s", (oid,))
+                o = cur.fetchone()
+                cur.execute("SELECT COUNT(*) AS n FROM fleet_pumps WHERE owner_id=%s", (oid,))
+                n = cur.fetchone()["n"]
+            if not o:
+                abort(404)
         return render_template("fleet/edit.html", p=None, FEATURES=FEATURES, OFF=CLIENT_OFF_BY_DEFAULT,
-                               default_until=date.today() + timedelta(days=365))
+                               default_until=date.today() + timedelta(days=365), owner=o, pump_no=n + 1,
+                               existing_kind=kind == "existing")
     p = _form_pump(request.form)
     with db.tx() as cur:
         claim_form_token(cur)
@@ -120,11 +134,14 @@ def new():
                      f"{secrets.randbelow(900000) + 100000}", p["existing"], p["wa_owners"], p["site"]))
         pid = cur.fetchone()["id"]
         cur.execute("UPDATE fleet_pumps SET plan=%s, fee_monthly=%s WHERE id=%s", (p["plan"], p["fee_monthly"], pid))
+        from .fleet_biz import attach_new_pump
+        oid = attach_new_pump(cur, pid, request.form)
         if not p["existing"]:
             from .fleet_ops import prepare_new
             prepare_new(cur, pid, p["name"])
         audit(cur, "create", "fleet_pump", pid, f"Fleet: new pump “{p['name']}” (licence {key})")
-    flash(f"“{p['name']}” generated. Next: its Gmail, then its keys, then Launch.", "success")
+    flash(f"“{p['name']}” generated. Next: its Gmail, then its keys, then Launch, then paste its Vercel link. "
+          "The owner's login is made on the owner page once every pump has its link.", "success")
     return redirect(url_for("fleet.pump", pid=pid) + ("#kit" if p["existing"] else "#gmail"))
 
 
@@ -172,7 +189,15 @@ def pump(pid):
         changes = cur.fetchall()
         cur.execute("SELECT * FROM fleet_unlocks WHERE pump_id=%s ORDER BY id DESC LIMIT 10", (pid,))
         unlocks = cur.fetchall()
-    return render_template("fleet/edit.html", p=p, FEATURES=FEATURES, OFF=CLIENT_OFF_BY_DEFAULT,
+    with db.tx() as cur:
+        cur.execute("SELECT * FROM fleet_owners WHERE id=%s", (p["owner_id"],))
+        owner_ = cur.fetchone()
+        cur.execute("SELECT id, name, kind FROM fleet_owners ORDER BY name")
+        all_owners = cur.fetchall()
+        from .fleet_biz import _renewals
+        renewals = _renewals(cur, [p["id"]])
+    return render_template("fleet/edit.html", p=p, FEATURES=FEATURES, OFF=CLIENT_OFF_BY_DEFAULT, owner=owner_,
+                           all_owners=all_owners, renewals=renewals,
                            kit=_kit(p, request.host_url.rstrip("/"), kit), token=token, repo=_repo(), today=date.today(),
                            keys=keys_of(p), names=pasted_names(), gmail_ideas=gmail_ideas(p["name"]),
                            gmail_pw=open_(p["gmail_pw_enc"], ""), owner_pw=open_(p["owner_pw_enc"], ""),

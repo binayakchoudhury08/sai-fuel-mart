@@ -68,6 +68,7 @@ def create_app():
     from .views import fleet as fleet_views
     from .views import fleet_ops  # noqa: F401 — adds the launch wizard and the owner's page to fleet_views.bp
     from .views import fleet_hub  # noqa: F401 — console dashboard: live pings, bulk actions, rollout
+    from .views import fleet_biz  # noqa: F401 — owners, renewal codes, invoices, updates
     for bp in (auth.bp, main.bp, day.bp, parties.bp, lube.bp, tanks.bp, tanks.api, staff.bp, reports.bp,
                admin.bp, transport.bp, proofs.bp, messages.bp, wa_views.bp, tally_views.bp,
                fleet_views.bp, fleet_views.api):
@@ -92,7 +93,7 @@ def create_app():
                 if session.get("u_station"):
                     g.station_name = session["u_station"]
             else:
-                u = db.one("SELECT id, username, full_name, role, active, must_change_pw, password_hash, fleet_pump_id, "
+                u = db.one("SELECT id, username, full_name, role, active, must_change_pw, password_hash, fleet_pump_id, fleet_owner_id, "
                            "(SELECT value FROM settings WHERE key='station_name') AS station_name "
                            "FROM users WHERE id=%s", (uid,))
                 stamp = hashlib.sha256(u["password_hash"].encode()).hexdigest()[:16] if u else None
@@ -122,7 +123,7 @@ def create_app():
         ep = request.endpoint or ""
         if fleet.is_console():                              # FleetPump console: only Fleet, logins and users
             u = g.get("user") or {}
-            if u.get("fleet_pump_id") and ep and not ep.startswith(("fleet.my", "auth.", "static", "service_worker",
+            if (u.get("fleet_pump_id") or u.get("fleet_owner_id")) and ep and not ep.startswith(("fleet.my", "auth.", "static", "service_worker",
                                                                      "health", "manifest", "api_fleet.")):
                 return redirect(url_for("fleet.my"))       # a pump owner only sees their own page
             if ep and not ep.startswith(fleet.CONSOLE_OK):

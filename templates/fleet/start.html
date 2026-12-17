@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Generate a pump — FleetPump{% endblock %}
+{% block content %}{% include "fleet/_ui.html" %}
+<div class="fu-head"><div class="grow"><h1>Generate a pump</h1><p>First: who is the owner?</p></div></div>
+<div class="fu-cards" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+<a class="fu-choice" href="{{ url_for('fleet.new', kind='single') }}"><div class="ic">⛽</div><h2>Single pump owner</h2>
+<p>The owner has one petrol pump. Login username comes from the <b>pump name</b>.</p></a>
+<a class="fu-choice" href="{{ url_for('fleet.owner_new') }}"><div class="ic">🏢</div><h2>Owner with several pumps</h2>
+<p>One owner account with 2, 3, 4… pumps. Owner details first, then pump 1, pump 2, pump 3… Login username comes from the <b>owner's name</b>; one login shows all their pumps.</p></a>
+<a class="fu-choice" href="{{ url_for('fleet.new', kind='existing') }}"><div class="ic">🔗</div><h2>Already-running pump</h2>
+<p>A pump that already runs the software (like Sai Fuel Mart) and only joins FleetPump for licence and updates.</p></a>
+</div>
+<p class="hint" style="margin-top:16px">Every new pump is made from the newest update of the software. The owner's login is made only after every pump has its Vercel link.</p>
+{% endblock %}

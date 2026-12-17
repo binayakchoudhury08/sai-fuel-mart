@@ -1,0 +1,67 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}{{ inv.number }} — Invoice{% endblock %}
+{% block content %}{% include "fleet/_ui.html" %}
+<style>
+.inv-paper{background:#fff;color:#141B34;border:1px solid var(--line);border-radius:14px;padding:34px 38px;max-width:860px;margin:0 auto 16px;box-shadow:var(--shadow);font-size:14px}
+.inv-top{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;border-bottom:2px solid #141B34;padding-bottom:14px}
+.inv-top h2{font-size:1.5rem;margin:0}.inv-title{text-align:right}.inv-title h1{font:700 1.7rem var(--cond);letter-spacing:.08em;margin:0;color:#3A3AD6}
+.inv-parties{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:16px 0}.inv-parties small{text-transform:uppercase;letter-spacing:.06em;color:#6B7394;font-size:11px}
+.inv-t{width:100%;border-collapse:collapse;margin-top:8px}.inv-t th{background:#F2F4FB;color:#39436B;text-align:left;font-size:12px;padding:8px;border-bottom:1px solid #DDE2F2}
+.inv-t td{padding:8px;border-bottom:1px solid #EBEEF8;vertical-align:top}.inv-t .num{text-align:right;white-space:nowrap}
+.inv-sum{display:grid;grid-template-columns:1fr auto;gap:4px 24px;max-width:340px;margin:12px 0 0 auto}.inv-sum b{text-align:right}.inv-sum .big{font-size:1.15rem;border-top:2px solid #141B34;padding-top:6px}
+.inv-foot{display:grid;grid-template-columns:1.3fr 1fr;gap:20px;margin-top:22px;font-size:13px}.inv-sign{text-align:right;margin-top:40px}
+.inv-stamp{display:inline-block;border:2px solid;border-radius:8px;padding:2px 12px;font-weight:700;letter-spacing:.1em;transform:rotate(-6deg)}
+@media (max-width:640px){.inv-paper{padding:18px}.inv-parties,.inv-foot{grid-template-columns:1fr}}
+@media print{body *{visibility:hidden}.inv-paper,.inv-paper *{visibility:visible}.inv-paper{position:absolute;left:0;top:0;width:100%;max-width:none;border:0;box-shadow:none;margin:0;padding:10mm}@page{size:A4;margin:8mm}}
+</style>
+<div class="fu-head"><div class="grow"><h1>{{ inv.number }}</h1><p>{{ inv.bill_name }} · <span class="fu-tag {{ 'go' if inv.status == 'paid' else 'warn' if inv.status == 'part' else 'stop' if inv.status == 'unpaid' else '' }}">{{ inv.status }}</span>{% if due > 0 and inv.status != 'cancelled' %} · ₹{{ '{:,.2f}'.format(due) }} due{% endif %}</p></div>
+<div class="btnrow"><a class="btn small secondary" href="{{ url_for('fleet.invoices') }}">← Invoices</a><button type="button" class="btn small" onclick="window.print()">🖨 Print / Save PDF</button>
+{% set wa = "Invoice " ~ inv.number ~ " — " ~ inv.bill_name ~ "\nAmount: ₹" ~ '{:,.2f}'.format(inv.total) ~ (("\nDue: ₹" ~ '{:,.2f}'.format(due)) if due > 0 else "") ~ ((("\nPay by UPI: " ~ seller.upi)) if seller.upi else "") ~ "\n— " ~ seller.name %}
+{% if inv.bill_phone %}<a class="btn small secondary" target="_blank" rel="noopener" href="https://wa.me/{{ ('91' ~ inv.bill_phone) if inv.bill_phone|length == 10 else inv.bill_phone }}?text={{ wa|urlencode }}">WhatsApp</a>{% endif %}</div></div>
+
+{% if codes %}<div class="flash success" style="margin-bottom:12px"><b>Done:</b><ul style="margin:6px 0 0">{% for p, c in codes %}<li>{{ p.name }} — {% if c.startswith('RNW') %}licence key <code>{{ p.licence_key }}</code> · renewal code <code>{{ c }}</code>{% else %}{{ c }}{% endif %}</li>{% endfor %}</ul>
+{% if codes[0][1].startswith('RNW') %}<p class="hint" style="margin:6px 0 0">Send these to the owner: FleetPump → My pumps → Renew → paste licence key + code.</p>{% endif %}</div>{% endif %}
+
+<div class="inv-paper">
+<div class="inv-top"><div><h2>{{ seller.name }}</h2><div>{{ seller.address }}</div><div>{% if seller.phone %}📞 {{ seller.phone }}{% endif %}{% if seller.email %} · {{ seller.email }}{% endif %}</div>{% if seller.gstin %}<div><b>GSTIN:</b> {{ seller.gstin }}{% if seller.state %} · {{ seller.state }}{% endif %}</div>{% endif %}</div>
+<div class="inv-title"><h1>{{ 'TAX INVOICE' if inv.gst_mode != 'none' else 'INVOICE' }}</h1><div><b>{{ inv.number }}</b></div><div>Date: {{ inv.inv_date.strftime('%d %b %Y') }}</div>{% if inv.due_date %}<div>Due: {{ inv.due_date.strftime('%d %b %Y') }}</div>{% endif %}
+{% if inv.status == 'paid' %}<div style="margin-top:8px"><span class="inv-stamp" style="color:#0E9F6E">PAID</span></div>{% elif inv.status == 'cancelled' %}<div style="margin-top:8px"><span class="inv-stamp" style="color:#E0384F">CANCELLED</span></div>{% endif %}</div></div>
+<div class="inv-parties"><div><small>Bill to</small><div><b>{{ inv.bill_name }}</b></div><div>{{ inv.bill_address }}</div>{% if inv.bill_phone %}<div>📞 {{ inv.bill_phone }}</div>{% endif %}{% if inv.bill_gstin %}<div><b>GSTIN:</b> {{ inv.bill_gstin }}</div>{% endif %}</div>
+<div><small>For</small><div>{% for p in pumps %}{{ p.name }}{{ ', ' if not loop.last }}{% endfor %}</div></div></div>
+<div style="overflow-x:auto"><table class="inv-t"><thead><tr><th>#</th><th>Description</th><th>HSN/SAC</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Discount</th><th class="num">Amount</th></tr></thead><tbody>
+{% for l in inv.lines %}<tr><td>{{ loop.index }}</td><td>{{ l.desc }}</td><td>{{ l.hsn }}</td><td class="num">{{ '%g' % l.qty }}</td><td class="num">₹{{ '{:,.2f}'.format(l.rate) }}</td><td class="num">{{ ('₹' ~ '{:,.2f}'.format(l.discount)) if l.discount else '—' }}</td><td class="num">₹{{ '{:,.2f}'.format(l.amount) }}</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="inv-sum"><span>Subtotal</span><b>₹{{ '{:,.2f}'.format(inv.subtotal) }}</b>
+{% if inv.discount %}<span>Discount</span><b>− ₹{{ '{:,.2f}'.format(inv.discount) }}</b>{% endif %}
+{% if inv.gst_mode != 'none' %}<span>Taxable value</span><b>₹{{ '{:,.2f}'.format(inv.taxable) }}</b>
+{% if inv.gst_mode == 'cgst_sgst' %}<span>CGST {{ '%g' % (inv.gst_rate / 2) }}%</span><b>₹{{ '{:,.2f}'.format(half) }}</b><span>SGST {{ '%g' % (inv.gst_rate / 2) }}%</span><b>₹{{ '{:,.2f}'.format(inv.gst_amount - half) }}</b>
+{% else %}<span>IGST {{ '%g' % inv.gst_rate }}%</span><b>₹{{ '{:,.2f}'.format(inv.gst_amount) }}</b>{% endif %}{% endif %}
+<span class="big">Total</span><b class="big">₹{{ '{:,.2f}'.format(inv.total) }}</b>
+{% if inv.paid %}<span>Paid</span><b>₹{{ '{:,.2f}'.format(inv.paid) }}</b><span>Balance</span><b>₹{{ '{:,.2f}'.format(due) }}</b>{% endif %}</div>
+<p style="margin:10px 0 0"><b>In words:</b> {{ in_words }}</p>
+<div class="inv-foot"><div>{% if inv.notes %}<p><b>Note:</b> {{ inv.notes }}</p>{% endif %}{% if seller.upi %}<p><b>UPI:</b> {{ seller.upi }}</p>{% endif %}{% if seller.bank %}<p><b>Bank:</b> {{ seller.bank }}</p>{% endif %}{% if seller.terms %}<p class="muted">{{ seller.terms }}</p>{% endif %}
+{% if inv.gst_mode == 'none' %}<p class="muted">GST not charged on this invoice.</p>{% endif %}</div>
+<div class="inv-sign">For <b>{{ seller.name }}</b><br><br><br>Authorised signatory</div></div>
+</div>
+
+{% if inv.status != 'cancelled' %}
+<div class="fu-cards" style="max-width:860px;margin:0 auto">
+<section class="fu-card"><h3>💰 Record payment</h3>
+<form method="post" style="display:grid;gap:6px">{{ hidden() }}<input type="hidden" name="act" value="pay">
+<input name="amount" inputmode="decimal" placeholder="Amount ₹" value="{{ '%.2f' % due if due > 0 else '' }}" required>
+<div class="fu-row"><input type="date" name="pay_date" value="{{ now.date().isoformat() }}" style="flex:1"><select name="mode" style="flex:1"><option>UPI</option><option>Bank transfer</option><option>Cash</option><option>Cheque</option></select></div>
+<input name="ref" placeholder="Reference / UTR (optional)"><button class="btn small">Save payment</button></form>
+{% if inv.payments %}<ul style="margin:6px 0 0;padding-left:18px;font-size:13px">{% for x in inv.payments %}<li>{{ x.date }} · ₹{{ '{:,.2f}'.format(x.amount) }} · {{ x.mode }}{% if x.ref %} · {{ x.ref }}{% endif %}</li>{% endfor %}</ul>{% endif %}</section>
+<section class="fu-card"><h3>🔁 Renew licences</h3>
+{% if pumps %}<form method="post" style="display:grid;gap:6px">{{ hidden() }}
+{% for p in pumps %}<label class="fu-row"><input type="checkbox" name="pump" value="{{ p.id }}" checked> {{ p.name }} <small class="muted">now until {{ p.valid_until.strftime('%d %b %Y') if p.valid_until else '—' }}</small></label>{% endfor %}
+<div class="fu-row"><span>Months</span><input name="months" type="number" min="1" value="{{ inv.renew_months or 12 }}" style="width:90px"></div>
+<div class="btnrow"><button class="btn small" name="act" value="codes">Make renewal codes (owner pastes)</button><button class="btn small secondary" name="act" value="renew" data-confirm="Extend these licences now?">Renew now myself</button></div></form>
+{% if inv.renewed %}<p class="hint">Renewal already done once for this invoice.</p>{% endif %}
+{% else %}<p class="hint">No pump is linked to this invoice.</p>{% endif %}</section>
+</div>
+<form method="post" style="text-align:center;margin:14px 0">{{ hidden() }}<button class="btn small secondary" name="act" value="cancel" data-confirm="Cancel invoice {{ inv.number }}?">Cancel invoice</button></form>
+{% else %}<form method="post" style="text-align:center">{{ hidden() }}<button class="btn small secondary" name="act" value="reopen">Restore invoice</button></form>{% endif %}
+{% if renewals %}<section class="section" style="max-width:860px;margin:16px auto"><header><h2>Renewal codes</h2></header><div class="body"><div class="tablewrap"><table class="mini"><thead><tr><th>Pump</th><th>Made</th><th>Months</th><th>Code</th><th>Used</th></tr></thead><tbody>
+{% for r in renewals %}<tr><td>{{ r.pump }}</td><td>{{ r.created_at.strftime('%d %b %Y') }}</td><td>{{ r.months }}</td><td>{% if r.code %}<code>{{ r.code }}</code>{% else %}—{% endif %}</td><td>{{ (r.used_at.strftime('%d %b %Y') ~ ' → ' ~ r.new_until.strftime('%d %b %Y')) if r.used_at else 'not yet' }}</td></tr>{% endfor %}
+</tbody></table></div></div></section>{% endif %}
+{% endblock %}

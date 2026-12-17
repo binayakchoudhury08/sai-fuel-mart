@@ -8,6 +8,7 @@
 .lockbox{display:grid;place-items:center;text-align:center;padding:24px;border:1px dashed var(--line);border-radius:14px}
 </style>
 {% set left = (p.valid_until - now.date()).days if p.valid_until else none %}
+{% if user.fleet_owner_id %}<p style="margin:0 0 8px"><a href="{{ url_for('fleet.my') }}">← All my pumps</a></p>{% endif %}
 <div class="my-hero"><div><h1>{{ p.name }}</h1><p class="hint" style="margin:4px 0 0">{{ p.tagline }}{% if p.place %} · {{ p.place }}{% endif %}</p></div>
 {% if p.last_url %}<a class="btn my-big" href="{{ p.last_url }}" target="_blank" rel="noopener">Open my pump system ↗</a>{% else %}<span class="hint">Your pump system is being set up.</span>{% endif %}</div>
 
@@ -22,16 +23,16 @@
 <p style="margin-top:0">Username <b>{{ p.owner_username }}</b> — the same username and password open your pump system the first time. Change the password there (Settings → My account), and here with <a href="{{ url_for('auth.change_password') }}">Change password</a>.</p></div></section>
 
 <section class="section" id="keys"><header><h2>🔐 Your keys (Vercel settings)</h2>
-{% if open_keys %}<form method="post" action="{{ url_for('fleet.my_lock') }}">{{ hidden() }}<button class="btn small secondary">Lock again</button></form>{% endif %}</header><div class="body">
+{% if open_keys %}<form method="post" action="{{ url_for('fleet.my_lock') }}">{{ hidden() }}{% if user.fleet_owner_id %}<input type="hidden" name="pump" value="{{ p.id }}">{% endif %}<button class="btn small secondary">Lock again</button></form>{% endif %}</header><div class="body">
 {% if not open_keys %}
 <div class="lockbox"><div style="font-size:34px">🔒</div><p style="max-width:460px">Your keys are locked so nothing breaks by mistake. To change one, ask your provider for an <b>unlock code</b>, then enter it here with the reason.</p>
-<form method="post" action="{{ url_for('fleet.my_unlock') }}" class="btnrow" style="justify-content:center;flex-wrap:wrap">{{ hidden() }}
+<form method="post" action="{{ url_for('fleet.my_unlock') }}" class="btnrow" style="justify-content:center;flex-wrap:wrap">{{ hidden() }}{% if user.fleet_owner_id %}<input type="hidden" name="pump" value="{{ p.id }}">{% endif %}
 <input name="code" inputmode="numeric" maxlength="6" placeholder="6-digit code" required style="width:130px;text-align:center;letter-spacing:.2em">
 <input name="reason" placeholder="Why do you want to change them?" required style="min-width:240px">
 <button class="btn">Unlock</button></form></div>
 {% else %}
 <p class="hint" style="margin-top:0">Unlocked for a short time. Change only what you need, then Save — your pump system restarts with the new keys in 2–3 minutes and the keys lock again.</p>
-<form method="post" action="{{ url_for('fleet.my_keys') }}">{{ hidden() }}
+<form method="post" action="{{ url_for('fleet.my_keys') }}">{{ hidden() }}{% if user.fleet_owner_id %}<input type="hidden" name="pump" value="{{ p.id }}">{% endif %}
 {% set ns = namespace(group='') %}
 {% for grp, name, need, help_, where in names if not grp.startswith('Deploy') %}{% if grp != ns.group %}{% if ns.group %}</div>{% endif %}{% set ns.group = grp %}<h3 style="margin:14px 0 6px;font-size:15px">{{ grp }}</h3><div class="fields">{% endif %}
 <div><label>{{ name }}</label><input name="k_{{ name }}" value="{{ keys.get(name, '') }}" autocomplete="off" spellcheck="false" style="font-family:ui-monospace,monospace;font-size:13px"><small class="hint">{{ help_ }}</small></div>
@@ -41,6 +42,13 @@
 {% if changes %}<h3 style="margin:18px 0 6px;font-size:15px">Changes</h3><div class="tablewrap"><table class="mini"><thead><tr><th>When</th><th>Who</th><th>Changed</th><th>Reason</th></tr></thead><tbody>
 {% for c in changes %}<tr><td>{{ c.at.strftime('%d %b %Y %H:%M') }}</td><td>{{ 'You' if c.who == 'owner' else 'Provider' }}</td><td><code>{{ c.names }}</code></td><td>{{ c.reason }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
 </div></section>
+
+<section class="section" id="renew"><header><h2>🔁 Renew licence</h2></header><div class="body">
+<p class="hint" style="margin-top:0">After payment your provider sends a <b>renewal code</b>. Paste your licence key and that code — the licence extends at once.</p>
+<form method="post" action="{{ url_for('fleet.my_renew') }}" class="btnrow" style="flex-wrap:wrap">{{ hidden() }}
+<input name="licence_key" value="{{ p.licence_key }}" placeholder="Licence key PMP-…" required style="min-width:240px;font-family:ui-monospace,monospace">
+<input name="code" placeholder="Renewal code RNW-…" required style="min-width:200px;font-family:ui-monospace,monospace;text-transform:uppercase">
+<button class="btn">Renew</button></form></div></section>
 
 <section class="section"><header><h2>Licence kit</h2></header><div class="body">
 <ol style="line-height:1.8;margin-top:0;padding-left:20px">

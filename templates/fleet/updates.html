@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Updates — FleetPump{% endblock %}
+{% block content %}{% include "fleet/_ui.html" %}
+<div class="fu-head"><div class="grow"><h1>Updates</h1><p>Every change made to the software, and which pump runs which. Tick pumps → update them. New pumps always start from the newest update{% if commits %} (<code>{{ commits[0].sha }}</code>){% endif %}.</p></div>
+<form method="post">{{ hidden() }}<input type="hidden" name="act" value="refresh"><button class="btn small secondary">↻ Refresh from GitHub</button></form></div>
+{% if err %}<div class="flash error">Could not read GitHub just now ({{ err }}) — showing the last list.</div>{% endif %}
+<div class="fh-grid" style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px;align-items:start">
+<form method="post" class="section" id="upf" style="min-width:0">{{ hidden() }}<header style="flex-wrap:wrap"><h2>Pumps</h2><div class="btnrow" style="flex-wrap:wrap"><button type="button" class="btn small secondary" id="selbehind">Select all behind</button><button class="btn small">⬆ Update selected now</button></div></header><div class="body">
+<div class="tablewrap"><table><thead><tr><th><input type="checkbox" id="all" aria-label="Select all"></th><th>Pump</th><th>Runs</th><th>Status</th><th>Gets updates</th></tr></thead><tbody>
+{% for r in rows %}{% set p = r.p %}<tr>
+<td><input type="checkbox" name="ids" value="{{ p.id }}" data-behind="{{ 1 if r.behind else 0 }}" aria-label="Select {{ p.name }}"></td>
+<td><a href="{{ url_for('fleet.pump', pid=p.id) }}"><b>{{ p.name }}</b></a><br><small class="muted">{{ p.github_repo or repo }}</small></td>
+<td><code>{{ r.sha or '—' }}</code><br><small class="muted">{{ p.last_version.split('·')[0] if p.last_version else 'not seen yet' }}</small></td>
+<td>{% if r.behind == 0 %}<span class="fu-tag go">newest</span>{% elif r.behind %}<span class="fu-tag warn">{{ r.behind }} update{{ 's' if r.behind > 1 }} behind</span>
+<details><summary style="cursor:pointer;font-size:12px">what's missing</summary><ul style="margin:4px 0 0;padding-left:16px;font-size:12.5px">{% for c in r.missing[:12] %}<li>{{ c.msg }}</li>{% endfor %}</ul></details>
+{% elif r.sha %}<span class="fu-tag">older than this list</span>{% else %}<span class="fu-tag">unknown — press Check on the Pumps page</span>{% endif %}</td>
+<td>{{ 'automatically' if p.auto_update else 'only when you update it' }}</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="hint">Pumps with their own GitHub get the newest code copied in, then their Vercel rebuilds (2–3 minutes). A pump runs the newest update after it shows “newest” here (its version refreshes at check-in, or press “Check all pumps now” on the Pumps page). To test a change on one pump first, switch “Get every update” off on the others, update the one, then the rest.</p></div></form>
+<section class="section"><header><h2>🕑 Software changes</h2><small>{{ repo }}</small></header><div class="body" style="max-height:900px;overflow:auto">
+{% if commits %}<ol style="list-style:none;margin:0;padding:0">{% for c in commits %}<li style="padding:9px 0;border-bottom:1px solid var(--line-2)">
+<div class="fu-row" style="justify-content:space-between"><code>{{ c.sha }}</code><small class="muted">{{ c.when[:10] }}</small></div>
+<div><b>{{ c.msg }}</b></div>{% if c.body %}<details><summary style="cursor:pointer;font-size:12px" class="muted">details</summary><pre style="white-space:pre-wrap;font-size:12px;margin:4px 0 0">{{ c.body }}</pre></details>{% endif %}
+<div class="fu-row" style="margin-top:4px">{% for r in rows if r.sha == c.sha %}<span class="fu-tag go">⛽ {{ r.p.name }}</span>{% endfor %}</div>
+</li>{% endfor %}</ol>{% else %}<p class="hint">No list yet — press Refresh.</p>{% endif %}</div></section>
+</div>
+<script>(function(){var a=document.getElementById("all");a.onchange=function(){document.querySelectorAll("#upf input[name=ids]").forEach(function(c){c.checked=a.checked})};
+document.getElementById("selbehind").onclick=function(){document.querySelectorAll("#upf input[name=ids]").forEach(function(c){c.checked=c.dataset.behind==="1"})}})()</script>
+<style>@media (max-width:1000px){.fh-grid{grid-template-columns:1fr!important}}</style>
+{% endblock %}

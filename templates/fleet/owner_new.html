@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}New owner — FleetPump{% endblock %}
+{% block content %}{% include "fleet/_ui.html" %}
+<div class="fu-head"><div class="grow"><h1>Owner with several pumps</h1><p>Step 1 — the owner. Next you add pump 1, pump 2, pump 3…</p></div>
+<a class="btn small secondary" href="{{ url_for('fleet.new') }}">← Back</a></div>
+<form method="post">{{ hidden() }}
+<section class="section"><header><h2>Owner details</h2><small>used for the owner's login, invoices and messages</small></header><div class="body"><div class="fields">
+<div><label>Owner's name *</label><input name="name" required placeholder="e.g. Ram Kumar Agarwal"></div>
+<div><label>Phone (WhatsApp)</label><input name="phone" inputmode="tel" placeholder="10-digit mobile"></div>
+<div><label>Email</label><input name="email" type="email"></div>
+<div><label>Where are the pumps?</label><input name="area" placeholder="e.g. Cuttack, Puri, Khurda"></div>
+<div><label>Billing address</label><input name="address"></div>
+<div><label>GSTIN</label><input name="gstin" maxlength="15" style="text-transform:uppercase"></div>
+<div><label>How many pumps?</label><input name="planned" type="number" min="2" max="50" value="2"></div>
+<div><label>Notes <small>(only you see these)</small></label><input name="notes"></div>
+</div><p class="btnrow" style="margin-top:12px"><button class="btn">Save owner → add pump 1</button></p></div></section></form>
+{% endblock %}

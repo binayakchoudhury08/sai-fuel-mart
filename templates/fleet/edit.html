@@ -42,7 +42,9 @@ body.dark .fp-nav{background:#0B1328}
   <span class="fp-chip">{{ 'Gets every update' if p.auto_update else 'Updates held' }}</span>
   {% if p.existing %}<span class="fp-chip">Already-running pump</span>{% endif %}
   <span class="fp-chip"><code>{{ p.licence_key }}</code></span>
-</div>{% else %}<p>Write the pump's details and press Generate. The software shows this pump's name, never yours.</p>{% endif %}</div>
+</div>{% elif owner %}<p>Pump <b>{{ pump_no }}</b>{% if owner.planned > 1 %} of {{ owner.planned }}{% endif %} for owner <b>{{ owner.name }}</b>{% if owner.area %} · {{ owner.area }}{% endif %}. Write this pump's details and press Generate.</p>
+{% else %}<p>{{ 'Single pump owner' if not existing_kind else 'Already-running pump' }} — write the pump's details and press Generate. The software shows this pump's name, never yours.</p>{% endif %}
+{% if p and owner %}<div class="fp-chips" style="margin-top:6px"><a class="fp-chip" href="{{ url_for('fleet.owner', oid=owner.id) }}">👤 Owner account: {{ owner.name }} · {{ 'several pumps' if owner.kind == 'multi' else 'single pump' }} →</a></div>{% endif %}</div>
 <div class="btnrow"><a class="btn small secondary" href="{{ url_for('fleet.index') }}">← All pumps</a>
 {% if p %}<a class="btn small secondary" href="{{ url_for('fleet.kit_txt', pid=p.id) }}">⬇ Setup kit</a>{% if not p.existing %}<a class="btn small secondary" href="{{ url_for('fleet.kit_env', pid=p.id) }}">⬇ .env for Vercel</a>{% endif %}{% endif %}</div></div>
 
@@ -61,16 +63,16 @@ body.dark .fp-nav{background:#0B1328}
 </div></section>
 {% endif %}
 
-<form method="post" action="{{ url_for('fleet.pump', pid=p.id) if p else url_for('fleet.new') }}">{{ hidden() }}
+<form method="post" action="{{ url_for('fleet.pump', pid=p.id) if p else url_for('fleet.new') }}">{{ hidden() }}{% if not p and owner %}<input type="hidden" name="owner_id" value="{{ owner.id }}">{% endif %}
 <section class="section" id="details"><header><h2>Pump details</h2><small>shown in the pump's software, bills and PDFs</small></header><div class="body"><div class="fields">
 <div><label>Pump name *</label><input name="name" required value="{{ p.name if p else '' }}" placeholder="e.g. Ram Fuels"></div>
 <div><label>Tagline</label><input name="tagline" value="{{ p.tagline if p else '' }}" placeholder="e.g. IOCL dealer · Cuttack"></div>
 <div><label>Place</label><input name="place" value="{{ p.place if p else '' }}" placeholder="e.g. Cuttack, Odisha"></div>
 <div><label>Address</label><input name="address" value="{{ p.address if p else '' }}"></div>
 <div><label>Pump phone</label><input name="phone" value="{{ p.phone if p else '' }}" inputmode="tel"></div>
-<div><label>GSTIN</label><input name="gstin" value="{{ p.gstin if p else '' }}" maxlength="15" style="text-transform:uppercase"></div>
-<div><label>Owner's name</label><input name="owner_name" value="{{ p.owner_name if p else '' }}"></div>
-<div><label>Owner's phone</label><input name="owner_phone" value="{{ p.owner_phone if p else '' }}" inputmode="tel"></div>
+<div><label>GSTIN</label><input name="gstin" value="{{ p.gstin if p else (owner.gstin if owner else '') }}" maxlength="15" style="text-transform:uppercase"></div>
+<div><label>Owner's name</label><input name="owner_name" value="{{ p.owner_name if p else (owner.name if owner else '') }}"></div>
+<div><label>Owner's phone</label><input name="owner_phone" value="{{ p.owner_phone if p else (owner.phone if owner else '') }}" inputmode="tel"></div>
 <div><label>WhatsApp users <small>(for WA_OWNERS)</small></label><input name="wa_owners" value="{{ p.wa_owners if p else '' }}" placeholder="919876543210:owner,919812345678:manager"></div>
 <div><label>Notes <small>(only you see these)</small></label><input name="notes" value="{{ p.notes if p else '' }}" placeholder="e.g. paid ₹12,000 on 1 Dec"></div>
 </div></div></section>
@@ -78,14 +80,14 @@ body.dark .fp-nav{background:#0B1328}
 <section class="section" id="licence"><header><h2>Licence & updates</h2></header><div class="body"><div class="fields">
 <div><label>Status</label><select name="status"><option value="active">Active</option><option value="suspended" {{ 'selected' if p and p.status == 'suspended' }}>Suspended — the pump shows a lock screen</option></select></div>
 <div><label>Valid until</label><input type="date" name="valid_until" value="{{ (p.valid_until.isoformat() if p.valid_until else '') if p else default_until.isoformat() }}"></div>
-<div><label>Pump's website address</label><input name="site" value="{{ p.last_url if p else '' }}" placeholder="e.g. ram-fuels.vercel.app — after its first deploy"></div>
+<div><label>Pump's website address</label><input name="site" value="{{ p.last_url if p else '' }}" placeholder="e.g. ram-fuels.vercel.app — after its first deploy"><small class="hint">Paste the pump's Vercel link here when it is live — the owner's login is made only after this.</small></div>
 <div><label>Pump's GitHub repository</label><input name="github_repo" value="{{ p.github_repo if p else '' }}" placeholder="pump's own, e.g. ramfuels/ramfuels-pump"></div>
 <div><label>Plan</label><input name="plan" value="{{ p.plan if p else '' }}" list="plans" placeholder="e.g. Standard"><datalist id="plans"><option value="Basic"><option value="Standard"><option value="Pro"><option value="Enterprise"></datalist></div>
 <div><label>Fee per month (₹)</label><input name="fee_monthly" inputmode="decimal" value="{{ ('%g' % p.fee_monthly) if p and p.fee_monthly else '' }}" placeholder="e.g. 1500"><small class="hint">Shown as revenue on the Fleet page.</small></div>
 <div><label>Message on the lock screen</label><input name="message" value="{{ p.message if p else '' }}" placeholder="e.g. Please pay the yearly fee to restart"></div>
 </div>
 <label class="fp-sw"><input type="checkbox" name="auto_update" value="1" {{ 'checked' if not p or p.auto_update }}><span><b>Get every update automatically</b><small>Untick to keep this pump on the version it runs now (every other pump still updates). Tick again → it gets the newest version at once.</small></span></label>
-<label class="fp-sw"><input type="checkbox" name="existing" value="1" {{ 'checked' if p and p.existing }}><span><b>Already-running pump</b><small>e.g. Sai Fuel Mart — it only joins FleetPump and keeps its own database, logins and data.</small></span></label>
+<label class="fp-sw"><input type="checkbox" name="existing" value="1" {{ 'checked' if (p and p.existing) or (not p and existing_kind) }}><span><b>Already-running pump</b><small>e.g. Sai Fuel Mart — it only joins FleetPump and keeps its own database, logins and data.</small></span></label>
 <p class="hint">Suspended, or 3 days after “valid until” → lock screen (data stays safe). It warns 7 days before the end.</p></div></section>
 
 <section class="section" id="features"><header><h2>Features for this pump</h2><small>Daily Closing, nozzles, tanks, credit transport, parties, lube, attendance and reports are always on</small></header><div class="body">
@@ -138,16 +140,27 @@ body.dark .fp-nav{background:#0B1328}
 </div></section>
 
 <section class="section" id="owner"><header><h2><span class="num-badge">4</span> Owner login & licence kit</h2></header><div class="body">
+{% if owner %}
 <div class="fp-cards">
- <div class="fp-card"><small>FleetPump login (owner)</small><b>{{ p.owner_username or '—' }}</b><div class="hint">Password: <code>{{ owner_pw or '—' }}</code> {% if owner_pw %}<button type="button" class="btn small secondary fp-copy" data-copy="{{ owner_pw }}">Copy</button>{% endif %}</div></div>
- <div class="fp-card"><small>Sign in at</small><b style="font-size:15px">{{ master_url.replace('https://','') }}</b><div class="hint">same login also works on the pump's own site the first time</div></div>
- <div class="fp-card"><small>Pump system</small><b style="font-size:15px">{{ p.last_url.replace('https://','') if p.last_url else 'after Launch' }}</b><div class="hint">where the owner runs the pump every day</div></div>
+ <div class="fp-card"><small>Owner account</small><b>{{ owner.name }}</b><div class="hint">{{ 'Several pumps' if owner.kind == 'multi' else 'Single pump' }} · <a href="{{ url_for('fleet.owner', oid=owner.id) }}">open owner page →</a></div></div>
+ <div class="fp-card"><small>Owner login</small><b>{{ owner.username or 'not made yet' }}</b><div class="hint">{{ 'made ' ~ owner.login_at.strftime('%d %b %Y') if owner.login_at else 'made on the owner page once every pump has its Vercel link' }}</div></div>
+ <div class="fp-card"><small>Pump system</small><b style="font-size:15px">{{ p.last_url.replace('https://','') if p.last_url else 'paste the Vercel link in Licence' }}</b></div>
 </div>
-{% set msg = "Welcome to your pump software — " ~ p.name ~ "\n\nYour pump system (daily work): " ~ (p.last_url or 'coming soon') ~ "\nYour account and licence: " ~ master_url ~ "\nUsername: " ~ (p.owner_username or '') ~ "\nPassword: " ~ (owner_pw or '') ~ "\nLicence key: " ~ p.licence_key ~ (("\nValid until: " ~ p.valid_until.strftime('%d %b %Y')) if p.valid_until else '') ~ "\n\nUse the same username and password on your pump system. Change the password there after the first login." %}
-<label>Message for the owner (WhatsApp / email)</label><textarea class="fp-envblock" id="ownermsg" style="min-height:170px" readonly>{{ msg }}</textarea>
-<div class="btnrow" style="margin-top:8px"><button type="button" class="btn small" data-copy-from="#ownermsg">Copy message</button>
-{% if p.owner_phone %}<a class="btn small secondary" target="_blank" rel="noopener" href="https://wa.me/{{ ('91' ~ p.owner_phone) if p.owner_phone|length == 10 else p.owner_phone }}?text={{ msg|urlencode }}">Send on WhatsApp ↗</a>{% endif %}
-<form method="post" action="{{ url_for('fleet.owner_reset', pid=p.id) }}" style="display:inline" data-confirm="Make a new password for {{ p.owner_username }}?">{{ hidden() }}<button class="btn small secondary">New password</button></form></div>
+{% else %}
+<p>This pump has no owner account yet.</p>
+<form method="post" action="{{ url_for('fleet.pump_make_owner', pid=p.id) }}" class="btnrow" style="flex-wrap:wrap">{{ hidden() }}
+<select name="owner_id"><option value="">Make its own owner account (single pump)</option>{% for o in all_owners %}<option value="{{ o.id }}">Join {{ o.name }} ({{ 'several pumps' if o.kind == 'multi' else 'single' }})</option>{% endfor %}</select>
+<button class="btn small">Save owner</button></form>
+{% endif %}
+
+<h3 style="margin:18px 0 6px;font-size:15px">🔁 Renewal code — the owner renews the licence themselves</h3>
+<form method="post" action="{{ url_for('fleet.renewal_code', pid=p.id) }}" class="btnrow" style="flex-wrap:wrap">{{ hidden() }}
+<select name="months"><option value="12">12 months</option><option value="6">6 months</option><option value="3">3 months</option><option value="1">1 month</option><option value="24">24 months</option></select>
+<button class="btn small">Make renewal code</button></form>
+<p class="hint">Give the owner this code with the licence key <code>{{ p.licence_key }}</code>. They paste both in FleetPump → My pumps → Renew; the licence extends at once (one use). Nothing to change in Vercel.</p>
+{% if renewals %}<div class="tablewrap"><table class="mini"><thead><tr><th>Made</th><th>Months</th><th>Code</th><th>Used</th></tr></thead><tbody>
+{% for r in renewals %}<tr><td>{{ r.created_at.strftime('%d %b %Y') }}</td><td>{{ r.months }}</td><td>{% if r.code %}<code>{{ r.code }}</code>{% else %}—{% endif %}</td><td>{{ (r.used_at.strftime('%d %b %Y') ~ ' → ' ~ r.new_until.strftime('%d %b %Y')) if r.used_at else 'not yet' }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
 
 <h3 style="margin:18px 0 6px;font-size:15px">🔐 Unlock code — lets the owner change their keys once</h3>
 <form method="post" action="{{ url_for('fleet.unlock_code', pid=p.id) }}" class="btnrow">{{ hidden() }}<input name="note" placeholder="Note (e.g. new Gemini key)" style="flex:1;min-width:200px"><button class="btn small">Make an unlock code</button></form>

@@ -1,0 +1,39 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}My pumps{% endblock %}
+{% block content %}{% include "fleet/_ui.html" %}
+<div class="fu-head"><div class="grow"><h1>Namaste, {{ o.name }}</h1><p>{{ pumps|length }} pump{{ '' if pumps|length == 1 else 's' }} on your account · username <b>{{ o.username }}</b></p></div></div>
+{% set ns = namespace(soon=0) %}{% for p in pumps %}{% if p.valid_until and (p.valid_until - today).days <= 30 %}{% set ns.soon = ns.soon + 1 %}{% endif %}{% endfor %}
+<div class="fu-kpis">
+<div class="fu-kpi" style="--k:var(--go)"><small>Pumps</small><b>{{ pumps|length }}</b></div>
+<div class="fu-kpi" style="--k:var(--warn)"><small>Licences ending in 30 days</small><b>{{ ns.soon }}</b></div>
+<div class="fu-kpi" style="--k:var(--brand)"><small>Bills due</small><b>₹{{ '{:,.0f}'.format(invoices|selectattr('status','ne','paid')|map(attribute='total')|sum - invoices|selectattr('status','ne','paid')|map(attribute='paid')|sum) }}</b></div>
+</div>
+
+<div class="fu-cards" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))">
+{% for p in pumps %}{% set l = (p.valid_until - today).days if p.valid_until else none %}{% set k = kits[p.id] %}
+<div class="fu-card">
+<div class="fu-row" style="justify-content:space-between"><h3>⛽ {{ p.name }}</h3>
+{% if p.status != 'active' %}<span class="fu-tag stop">suspended</span>{% elif l is not none and l < 0 %}<span class="fu-tag stop">licence ended</span>{% elif l is not none and l <= 30 %}<span class="fu-tag warn">{{ l }} days left</span>{% else %}<span class="fu-tag go">licence active</span>{% endif %}</div>
+<div class="meta">{{ p.place or '' }} · valid until <b>{{ p.valid_until.strftime('%d %b %Y') if p.valid_until else '—' }}</b></div>
+{% if p.last_url %}<a class="btn" href="{{ p.last_url }}" target="_blank" rel="noopener">Open pump system ↗</a><div class="meta">{{ p.last_url.replace('https://','') }}</div>{% else %}<span class="hint">Being set up.</span>{% endif %}
+<details><summary style="cursor:pointer;font-weight:600">🧾 Licence kit</summary>
+<table class="mini" style="margin-top:6px"><tbody>
+<tr><td>Licence key</td><td class="fu-secret">{{ p.licence_key }} <button type="button" class="btn small secondary" data-copy="{{ p.licence_key }}">Copy</button></td></tr>
+<tr><td>Licence server</td><td class="fu-secret">{{ master_url }}</td></tr>
+<tr><td>Gmail</td><td class="fu-secret">{{ k.gmail or '—' }}</td></tr>
+<tr><td>Gmail password</td><td class="fu-secret"><span data-hide>••••••••</span><span hidden>{{ k.gmail_pw or '—' }}</span> <button type="button" class="btn small secondary" data-show>Show</button></td></tr>
+{% for n, v in k.secrets if v %}<tr><td>{{ n }}</td><td class="fu-secret"><span data-hide>••••••••</span><span hidden>{{ v }}</span> <button type="button" class="btn small secondary" data-show>Show</button></td></tr>{% endfor %}
+</tbody></table></details>
+<details><summary style="cursor:pointer;font-weight:600">🔁 Renew licence</summary>
+<form method="post" action="{{ url_for('fleet.my_renew') }}" style="display:grid;gap:6px;margin-top:6px">{{ hidden() }}
+<input name="licence_key" value="{{ p.licence_key }}" required style="font-family:ui-monospace,monospace">
+<input name="code" placeholder="Renewal code RNW-…" required style="font-family:ui-monospace,monospace;text-transform:uppercase">
+<button class="btn small">Renew</button></form><p class="hint">After payment we send you a renewal code. Nothing else to change.</p></details>
+<a class="btn small secondary" href="{{ url_for('fleet.my', pump=p.id) }}">Keys & settings →</a>
+</div>{% endfor %}
+</div>
+
+{% if invoices %}<section class="section" style="margin-top:16px"><header><h2>Your bills</h2></header><div class="body"><div class="tablewrap"><table><thead><tr><th>No.</th><th>Date</th><th class="num">Total</th><th class="num">Paid</th><th>Status</th></tr></thead><tbody>
+{% for i in invoices %}<tr><td>{{ i.number }}</td><td>{{ i.inv_date.strftime('%d %b %Y') }}</td><td class="num">₹{{ '{:,.2f}'.format(i.total) }}</td><td class="num">₹{{ '{:,.2f}'.format(i.paid) }}</td><td>{{ i.status }}</td></tr>{% endfor %}
+</tbody></table></div></div></section>{% endif %}
+<script>document.querySelectorAll("[data-show]").forEach(function(b){b.onclick=function(){var td=b.parentNode,h=td.querySelector("[data-hide]"),v=h.nextElementSibling;var on=v.hidden;v.hidden=!on;h.hidden=on;b.textContent=on?"Hide":"Show"}})</script>
+{% endblock %}

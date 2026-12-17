@@ -1,0 +1,26 @@
+<style>
+.fu-head{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin:4px 0 16px}
+.fu-head h1{font-family:var(--cond);font-size:2rem}.fu-head p{color:var(--muted);margin:2px 0 0}.fu-head .grow{flex:1;min-width:240px}
+.fu-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+.fu-kpi{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:14px 16px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+body.dark .fu-kpi,body.dark .fu-card,body.dark .fu-choice{background:#111C36}
+.fu-kpi small{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.fu-kpi b{display:block;font:700 1.8rem/1.1 var(--cond);margin-top:4px}.fu-kpi::after{content:"";position:absolute;inset:auto 0 0 0;height:3px;background:var(--k,var(--brand))}
+.fu-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.fu-card{border:1px solid var(--line);border-radius:var(--r);padding:14px;background:var(--surface);display:flex;flex-direction:column;gap:8px}
+.fu-card h3{margin:0;font-size:1.05rem}.fu-card .meta{font-size:12.5px;color:var(--muted)}
+.fu-tag{font-size:11.5px;border-radius:999px;padding:2px 8px;background:var(--sunk);color:var(--ink-2);white-space:nowrap;display:inline-block}
+.fu-tag.go{background:var(--go-bg);color:var(--go)}.fu-tag.stop{background:var(--stop-bg);color:var(--stop)}.fu-tag.warn{background:var(--warn-bg);color:var(--warn)}.fu-tag.info{background:var(--info-bg);color:var(--info)}
+body.dark .fu-tag.go,body.dark .fu-tag.stop,body.dark .fu-tag.warn,body.dark .fu-tag.info{background:#16223D}
+.fu-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.fu-choice{display:block;border:2px solid var(--line);border-radius:var(--r-lg);padding:22px;text-decoration:none;color:var(--ink);background:var(--surface);transition:.15s;box-shadow:var(--shadow)}
+.fu-choice:hover{border-color:var(--brand);transform:translateY(-2px)}.fu-choice .ic{font-size:34px}.fu-choice h2{margin:8px 0 4px;font-size:1.25rem}.fu-choice p{color:var(--muted);margin:0}
+.fu-secret{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all}
+.fu-steps{display:flex;gap:6px;flex-wrap:wrap}.fu-steps span{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--sunk)}.fu-steps span.ok{background:var(--go-bg);color:var(--go)}
+</style>
+<script>
+document.addEventListener("click",function(e){var b=e.target.closest("[data-copy],[data-copy-from]");if(!b||b.dataset.fuBound)return;
+var t=b.dataset.copy!==undefined?b.dataset.copy:(document.querySelector(b.dataset.copyFrom)||{}).value||(document.querySelector(b.dataset.copyFrom)||{}).textContent||"";
+function ok(){var o=b.textContent;b.textContent="Copied ✓";setTimeout(function(){b.textContent=o},1400)}
+if(navigator.clipboard)navigator.clipboard.writeText(t).then(ok,function(){});else{var a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");ok()}catch(_){}a.remove()}});
+</script>

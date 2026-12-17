@@ -1,0 +1,52 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}{{ o.name }} — FleetPump{% endblock %}
+{% block content %}{% include "fleet/_ui.html" %}
+<div class="fu-head"><div class="grow"><h1>{{ o.name }}</h1><p>{{ 'Owner with several pumps' if o.kind == 'multi' else 'Single pump owner' }}{% if o.area %} · {{ o.area }}{% endif %}{% if o.phone %} · {{ o.phone }}{% endif %}</p></div>
+<div class="btnrow"><a class="btn small secondary" href="{{ url_for('fleet.owners') }}">← Owners</a><a class="btn small secondary" href="{{ url_for('fleet.invoice_new', owner=o.id) }}">🧾 New invoice</a></div></div>
+
+<section class="section"><header><h2>Pumps</h2>{% if o.kind == 'multi' %}<small>{{ pumps|length }} of {{ o.planned }} added</small>{% endif %}</header><div class="body">
+<div class="fu-cards">
+{% for p in pumps %}{% set l = (p.valid_until - today).days if p.valid_until else none %}
+<div class="fu-card"><div class="fu-row" style="justify-content:space-between"><h3>{{ loop.index }}. {{ p.name }}</h3><span class="fu-tag {{ 'go' if p.status == 'active' else 'stop' }}">{{ p.status }}</span></div>
+<div class="meta">{{ p.place or '—' }} · <code>{{ p.licence_key }}</code></div>
+<div class="fu-steps"><span class="{{ 'ok' if p.gmail_done or p.existing }}">Gmail</span><span class="{{ 'ok' if p.keys_enc or p.existing }}">Keys</span><span class="{{ 'ok' if p.vercel_project or p.existing }}">Vercel</span><span class="{{ 'ok' if p.last_url }}">Link</span><span class="{{ 'ok' if p.last_seen }}">Online</span></div>
+<div class="meta">{% if p.last_url %}<a href="{{ p.last_url }}" target="_blank" rel="noopener">{{ p.last_url.replace('https://','') }} ↗</a>{% else %}<b style="color:var(--warn)">Vercel link not pasted yet</b>{% endif %}</div>
+<div class="meta">Licence {{ p.valid_until.strftime('%d %b %Y') if p.valid_until else '—' }}{% if l is not none %} · {{ l }} days{% endif %}</div>
+<div class="btnrow" style="margin-top:auto"><a class="btn small" href="{{ url_for('fleet.pump', pid=p.id) }}">Manage</a></div></div>
+{% endfor %}
+{% if o.kind == 'multi' %}<a class="fu-choice" href="{{ url_for('fleet.new', owner=o.id) }}" style="display:grid;place-items:center;text-align:center;padding:18px"><div><div class="ic">➕</div><b>Add pump {{ pumps|length + 1 }}</b></div></a>{% endif %}
+</div></div></section>
+
+<section class="section" id="login"><header><h2>🔑 Owner login</h2></header><div class="body">
+{% if o.username %}
+{% set names = pumps|map(attribute='name')|join(', ') %}
+{% set msg = "Welcome to your pump software — " ~ o.name ~ "\n\nLogin at: " ~ master_url ~ "\nUsername: " ~ o.username ~ "\nPassword: " ~ (pw or '(ask us)') ~ "\n\nYour pump" ~ ('s' if pumps|length > 1 else '') ~ ": " ~ names ~ "\nAfter login you see each pump's link and your licence kit. The same username and password open each pump system the first time." %}
+<div class="fu-kpis"><div class="fu-kpi"><small>Username</small><b style="font-size:1.3rem">{{ o.username }}</b></div><div class="fu-kpi"><small>Password</small><b style="font-size:1.3rem" class="fu-secret">{{ pw or '—' }}</b></div><div class="fu-kpi"><small>Sign in at</small><b style="font-size:1.1rem">{{ master_url.replace('https://','') }}</b></div></div>
+<textarea class="fp-envblock" id="ownermsg" readonly style="width:100%;min-height:150px;font-family:ui-monospace,monospace;font-size:13px">{{ msg }}</textarea>
+<div class="btnrow" style="margin-top:8px"><button type="button" class="btn small" data-copy-from="#ownermsg">Copy message</button>
+{% if o.phone %}<a class="btn small secondary" target="_blank" rel="noopener" href="https://wa.me/{{ ('91' ~ o.phone) if o.phone|length == 10 else o.phone }}?text={{ msg|urlencode }}">Send on WhatsApp</a>{% endif %}
+<form method="post" action="{{ url_for('fleet.owner_make_login', oid=o.id) }}" style="display:inline" data-confirm="Make a NEW password for {{ o.username }}? The old one stops working.">{{ hidden() }}<button class="btn small secondary">New password</button></form></div>
+{% else %}
+<p>{% if ready %}Every pump has its Vercel link — the owner's login can be made now.{% else %}<b>Not yet.</b> {{ why }}{% endif %}</p>
+{% if ready and why %}<p class="hint">{{ why }}</p>{% endif %}
+<p class="hint">Username will be <b>{{ (pumps[0].name if o.kind == 'single' and pumps else o.name)|lower|replace(' ','')|truncate(20, true, '') }}</b> (from the {{ 'pump' if o.kind == 'single' else "owner's" }} name), with a strong password.</p>
+<form method="post" action="{{ url_for('fleet.owner_make_login', oid=o.id) }}">{{ hidden() }}<button class="btn" {{ 'disabled' if not ready }}>Generate owner login</button></form>
+{% endif %}</div></section>
+
+<section class="section"><header><h2>🧾 Invoices</h2><a class="btn small" href="{{ url_for('fleet.invoice_new', owner=o.id) }}">New invoice</a></header><div class="body">
+{% if invoices %}<div class="tablewrap"><table><thead><tr><th>No.</th><th>Date</th><th class="num">Total</th><th class="num">Paid</th><th>Status</th></tr></thead><tbody>
+{% for i in invoices %}<tr><td><a href="{{ url_for('fleet.invoice', iid=i.id) }}">{{ i.number }}</a></td><td>{{ i.inv_date.strftime('%d %b %Y') }}</td><td class="num">₹{{ '{:,.2f}'.format(i.total) }}</td><td class="num">₹{{ '{:,.2f}'.format(i.paid) }}</td><td><span class="fu-tag {{ 'go' if i.status == 'paid' else 'warn' if i.status == 'part' else 'stop' if i.status == 'unpaid' else '' }}">{{ i.status }}</span></td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="hint">No invoices yet.</p>{% endif %}</div></section>
+
+{% if renewals %}<section class="section"><header><h2>🔁 Renewal codes</h2></header><div class="body"><div class="tablewrap"><table class="mini"><thead><tr><th>Pump</th><th>Made</th><th>Months</th><th>Code</th><th>Used</th></tr></thead><tbody>
+{% for r in renewals %}<tr><td>{{ r.pump }}</td><td>{{ r.created_at.strftime('%d %b %Y') }}</td><td>{{ r.months }}</td><td>{% if r.code %}<code>{{ r.code }}</code>{% else %}—{% endif %}</td><td>{{ (r.used_at.strftime('%d %b %Y') ~ ' → ' ~ r.new_until.strftime('%d %b %Y')) if r.used_at else 'not yet' }}</td></tr>{% endfor %}
+</tbody></table></div></div></section>{% endif %}
+
+<form method="post">{{ hidden() }}<section class="section"><header><h2>Owner details</h2></header><div class="body"><div class="fields">
+<div><label>Owner's name</label><input name="name" value="{{ o.name }}" required></div>
+<div><label>Type</label><select name="kind"><option value="single">Single pump</option><option value="multi" {{ 'selected' if o.kind == 'multi' }}>Several pumps</option></select></div>
+<div><label>Phone</label><input name="phone" value="{{ o.phone }}"></div><div><label>Email</label><input name="email" value="{{ o.email }}"></div>
+<div><label>Where</label><input name="area" value="{{ o.area }}"></div><div><label>Billing address</label><input name="address" value="{{ o.address }}"></div>
+<div><label>GSTIN</label><input name="gstin" value="{{ o.gstin }}" style="text-transform:uppercase"></div><div><label>Pumps planned</label><input name="planned" type="number" min="1" value="{{ o.planned }}"></div>
+<div><label>Notes</label><input name="notes" value="{{ o.notes }}"></div></div>
+<p class="btnrow" style="margin-top:12px"><button class="btn small">Save details</button></p></div></section></form>
+{% endblock %}
