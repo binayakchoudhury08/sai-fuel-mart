@@ -644,6 +644,29 @@ def select_import_file(desk, folder, name):
     desk.keyboard.press("Enter")
 
 
+def file_tail(name):
+    """The part of the file name Tally keeps visible even when it shortens a long name: end date + job, e.g.
+    "16122026job103xml". Matching only the full name lets an OLD file name (kept by Tally) look fine."""
+    m = re.search(r"to_(\d{2}-\d{2}-\d{4})(_job\d+)?\.xml$", name, re.I)
+    return compact(m.group(0)) if m else compact(name)
+
+
+def right_file(text, name):
+    return name.casefold() in text.casefold() or file_tail(name) in compact(text)
+
+
+def yesno_popup(text):
+    v = compact(text)
+    return "yes/no" in text.lower().replace(" ", "") or ("yesno" in v and "backup" in v)
+
+
+def clear_backup_typing(desk):
+    """Text typed into "Backup Company Data before Import" opens its Yes/No list — wipe it and close the list."""
+    for _ in range(80):
+        desk.keyboard.press("Backspace")
+    desk.keyboard.press("Escape"); time.sleep(1)
+
+
 def fill_import_form(desk, folder, name, force_path=False):
     """The same short key sequence every day (owner, 06 Nov): Enter on File Format (XML stays) → File Path: keep it when
     Tally already shows this month's folder, otherwise type the folder (also into "Specify File Path" if it opens) →
@@ -667,8 +690,25 @@ def fill_import_form(desk, folder, name, force_path=False):
     text, _ = read_screen(desk)
     if path_dialog(text) or "specifyfilepath" in compact(text):   # the path box is still open: confirm it
         desk.keyboard.press("Enter"); time.sleep(2)
-    remote_type(desk, name); time.sleep(1.5)                      # Tally narrows the list to this file
-    desk.keyboard.press("Enter"); time.sleep(1.5)                 # → Backup Company Data (stop here)
+        text, _ = read_screen(desk)
+    if yesno_popup(text):                                         # already past File to Import (Tally kept an old file)
+        clear_backup_typing(desk)
+    # Type the name ONLY when File to Import is the active row / its list is open; otherwise click that row first.
+    # (17 Dec: Tally kept the old file, focus went to Backup and the name was typed there.)
+    if on_file_to_import(desk):
+        remote_type(desk, name); time.sleep(1.5)                  # Tally narrows the list to this file
+        desk.keyboard.press("Enter"); time.sleep(1.5)             # → Backup Company Data (stop here)
+    else:
+        select_import_file(desk, folder, name); time.sleep(1.5)
+    text, _ = read_screen(desk)
+    if yesno_popup(text):
+        clear_backup_typing(desk)
+        text, _ = read_screen(desk)
+    if not right_file(text, name):                                # still an old name in File to Import → pick it again
+        click_setting(desk, ["File to Import"], value_field=True); time.sleep(1.5)
+        if on_file_to_import(desk):
+            remote_type(desk, name); time.sleep(1.5)
+            desk.keyboard.press("Enter"); time.sleep(1.5)
 
 
 def import_xml(desk, uploaded, company, expected):
@@ -712,8 +752,8 @@ def import_xml(desk, uploaded, company, expected):
 
     def reviewable(t):
         v = compact(t)
-        return (filled(t) or ("importtransactions" in v and "backup" in v
-                and compact(company) in v and not format_list_open(t) and "listof" not in v
+        return (filled(t) or ("importtransactions" in v and "backup" in v and right_file(t, name)
+                and not yesno_popup(t) and compact(company) in v and not format_list_open(t) and "listof" not in v
                 and not path_dialog(t) and not path_error(t) and "error" not in v))
 
     got = _safe(lambda: wait_screen(desk, reviewable, 15), None)
@@ -735,8 +775,10 @@ def import_xml(desk, uploaded, company, expected):
     if wait_answer("import") != "IMPORT":
         raise RuntimeError("Import cancelled before submission")
     text, png = read_screen(desk)
-    if "importtransactions" not in compact(text):          # the form must still be open — nothing else is compared
+    if "importtransactions" not in compact(text):          # the form must still be open
         raise RuntimeError("The Import Transactions form is no longer on the screen; nothing submitted")
+    if not right_file(text, name) or yesno_popup(text):     # never import another (old) file
+        raise RuntimeError(f"File to Import does not show {name}; nothing submitted")
     step("submitting", f"Submitting {name}; check Day Book before any retry.")
     desk.keyboard.press("Enter")
     observed_progress = False
