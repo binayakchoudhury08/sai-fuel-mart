@@ -976,8 +976,8 @@ body.dark .topbar{background:#0D1730;box-shadow:0 1px 0 #1F2B47}
 .sumbox .v{text-align:right}
 .split{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px}
 @media (max-width:900px){.split{grid-template-columns:1fr}}
-.meter{height:8px;border-radius:999px;background:var(--sunk);overflow:hidden}
-.meter i{display:block;height:100%;background:var(--mc,var(--brand));border-radius:999px}
+.pbar{height:8px;border-radius:999px;background:var(--sunk);overflow:hidden}
+.pbar i{display:block;height:100%;background:var(--mc,var(--brand));border-radius:999px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:.92rem}
 .kv dt{color:var(--muted)} .kv dd{margin:0;font-weight:600}
 @media (max-width:640px){.lines-ed thead{display:none}.lines-ed tr{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px}

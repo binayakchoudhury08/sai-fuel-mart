@@ -5,7 +5,7 @@
 <div class="stats"><div><b>{{ tot.filled|qty }} L</b><span>Filled {{ start|d }} – {{ end|d }}</span></div><div><b>{{ tot.delivered|qty }} L</b><span>Delivered</span></div><div><b>{{ tot.sales|inr }}</b><span>Delivery value</span></div></div>
 {% if not bowsers %}<div class="notice">Add your bowser first{% if not can('setup') %} (ask the owner){% endif %}.</div>{% endif %}
 <div class="hubgrid">{% for b in bowsers if b.active %}<div class="hubcard" style="--mc:var(--c-tanks)"><h3>{{ b.name }}</h3><small>{{ b.vehicle_no }} · {{ b.fuel_code }}{% if b.driver %} · {{ b.driver }}{% endif %}</small>
-<span class="big">{{ b.book|qty }} L</span>{% if b.capacity_l %}<div class="meter"><i style="width:{{ [100, (b.book / b.capacity_l * 100)|round]|min }}%"></i></div><small>of {{ b.capacity_l|qty }} L</small>{% endif %}
+<span class="big">{{ b.book|qty }} L</span>{% if b.capacity_l %}<div class="pbar"><i style="width:{{ [100, (b.book / b.capacity_l * 100)|round]|min }}%"></i></div><small>of {{ b.capacity_l|qty }} L</small>{% endif %}
 <small>Dip gain/loss this month: <b class="{{ 'pos' if b.gain_month >= 0 else 'neg' }}">{{ '+' if b.gain_month > 0 }}{{ b.gain_month|qty }} L</b></small></div>{% endfor %}</div>
 
 {% if bowsers %}<section class="section" style="--sc:var(--c-tanks)"><header><h2>New entry</h2></header><div class="body">

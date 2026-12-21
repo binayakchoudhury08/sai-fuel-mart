@@ -13,7 +13,7 @@
 <section class="section" style="--sc:var(--c-lube)"><header><h2>Stock</h2><input type="search" placeholder="Find item" data-filter="#st" style="max-width:200px"></header>
 <div class="body flush tablewrap"><table id="st"><thead><tr><th>Item</th><th class="num">In stock</th><th>Where</th><th class="num">Value</th></tr></thead><tbody>
 {% for i in items if i.active %}<tr><td><b>{{ i.name }}</b><br><small>{{ i.category }} · ₹{{ i.purchase_rate }}/{{ i.unit }}{% if i.sale_rate %} · sells ₹{{ i.sale_rate }}{% endif %}</small></td>
-<td class="num"><b class="{% if i.low %}neg{% endif %}">{{ i.stock|qty }}</b> {{ i.unit }}{% if i.min_stock %}<div class="meter" style="--mc:{{ 'var(--stop)' if i.low else 'var(--go)' }};margin-top:4px"><i style="width:{{ [100, (i.stock / (i.min_stock * 3) * 100)|round]|min if i.min_stock else 100 }}%"></i></div>{% endif %}</td>
+<td class="num"><b class="{% if i.low %}neg{% endif %}">{{ i.stock|qty }}</b> {{ i.unit }}{% if i.min_stock %}<div class="pbar" style="--mc:{{ 'var(--stop)' if i.low else 'var(--go)' }};margin-top:4px"><i style="width:{{ [100, (i.stock / (i.min_stock * 3) * 100)|round]|min if i.min_stock else 100 }}%"></i></div>{% endif %}</td>
 <td><small>{% for l in locs if i.at.get(l.id) %}{{ l.name }}: {{ i.at[l.id]|qty }}{{ '; ' if not loop.last }}{% else %}—{% endfor %}</small></td>
 <td class="num">{{ i.value|inr }}</td></tr>
 {% else %}<tr><td colspan="4" class="empty">No items yet — add one below.</td></tr>{% endfor %}</tbody></table></div>
