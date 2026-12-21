@@ -358,6 +358,35 @@ o.post("/bank/rematch", {"account_id": ax, "start": D1.isoformat(), "end": T.iso
 check(one("SELECT COUNT(*) FROM pump.bank_lines WHERE account_id=%s AND match_kind='collection'", (ax,)) == 6,
       "redo automatic matches keeps hand marks and re-finds the rest")
 
+print("Batches that cut across days: checked on running totals")
+ou = modes["Other UPI"]
+sql("UPDATE pump.collection_modes SET match_words='BHARATPE', settle_to='bank' WHERE id=%s", (ou,))
+wb = Workbook(); ws = wb.active
+ws.append(["S.NO", "Transaction Date (dd/mm/yyyy)", "Value Date (dd/mm/yyyy)", "Particulars", "Amount(INR)", "Debit/Credit", "Balance(INR)"])
+base = T - timedelta(days=30)
+for k in range(1, 21):
+    dd = base + timedelta(days=k)
+    credit = Decimal(10000 + k * 100)
+    ws.append([str(k), dd.strftime("%d/%m/%Y"), "", f"IFT/PB{k}/BHARATPE SETTLEMENT/", f"{credit}", "CR", ""])
+    # the website day = 40% of yesterday's batch + 60% of today's: same money, different cut-off
+    prev = Decimal(10000 + (k - 1) * 100) if k > 1 else Decimal(0)
+for k in range(0, 20):
+    dd = base + timedelta(days=k)
+    a = (Decimal(10000 + (k + 1) * 100) * Decimal("0.6") + Decimal(10000 + (k + 2) * 100) * Decimal("0.4")).quantize(Decimal("0.01"))
+    sql("INSERT INTO pump.days (business_date) VALUES (%s) ON CONFLICT DO NOTHING", (dd,))
+    sql("INSERT INTO pump.day_collections (business_date, mode_id, amount) VALUES (%s,%s,%s) ON CONFLICT (business_date, mode_id) DO UPDATE SET amount=EXCLUDED.amount", (dd, ou, a))
+buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+o.post("/bank/account", {"name": "UPI account", "acc_last4": "5555"})
+ua = one("SELECT id FROM pump.bank_accounts WHERE name='UPI account'")
+o.post("/bank/upload", {"account_id": ua, "file": (buf, "upi.xlsx")}, content_type="multipart/form-data")
+r = o.get(f"/bank?account={ua}&start={base.isoformat()}&end={T.isoformat()}")
+txt = r.get_data(as_text=True)
+check("Other UPI" in txt and "only the first / last day being split" in txt, "cut-across batches: OK on running totals")
+d9 = base + timedelta(days=9)
+sql("UPDATE pump.day_collections SET amount = amount + 25000 WHERE mode_id=%s AND business_date=%s", (ou, d9))
+r = o.get(f"/bank?account={ua}&start={base.isoformat()}&end={T.isoformat()}")
+check(has(r, "less than the website") and has(r, "₹25,"), "₹25,000 missing from the bank is found")
+
 print("Reports")
 r = o.get(f"/gst-vat?start={Y.isoformat()}&end={T.isoformat()}")
 check(r.status_code == 200, "GST & VAT page")

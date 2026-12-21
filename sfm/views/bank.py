@@ -448,7 +448,79 @@ def side_by_side(cur, mode, start, end, account_id=None):
     return {"rows": rows, "loose": loose, "tot": tot}
 
 
-def check_all(cur, modes, start, end, account_id):
+def running_check(cur, m, start, end, account_id):
+    """Money in = money out, the way a settlement really works: PhonePe / Paytm cut their batches at their own times,
+    so one website day rarely equals one bank credit. Add up everything collected on the website and everything that
+    reached the bank, oldest first. Whatever was collected more than the usual days ago must be in the bank by now."""
+    sd = int(m["settle_days"] or 1)
+    fee = Decimal(m["fee_pct"] or 0) / 100
+    cur.execute("SELECT MIN(txn_date) AS a, MAX(txn_date) AS b FROM bank_lines WHERE account_id=%s", (account_id,))
+    cov = cur.fetchone()
+    if not cov["a"]:
+        return None
+    s0 = max(start, cov["a"])                  # the statement starts here
+    e0 = min(end, cov["b"])                    # … and ends here
+    cur.execute("SELECT * FROM collection_modes WHERE active AND settle_to='bank'")
+    allm = cur.fetchall()
+    cur.execute("""SELECT * FROM bank_lines WHERE account_id=%s AND credit > 0 AND txn_date BETWEEN %s AND %s
+                   AND (match_kind IS NULL OR match_kind='collection') ORDER BY txn_date, id""",
+                (account_id, s0, min(cov["b"], e0 + timedelta(days=sd + 4))))
+    credits = [ln for ln in cur.fetchall() if (mo := mode_of(ln["narration"] + " " + ln["reference"], allm)) and mo["id"] == m["id"]]
+    # a credit on the statement's first days may pay for days before it: start the website side a little earlier
+    cur.execute("""SELECT business_date AS d, amount FROM day_collections WHERE mode_id=%s AND amount > 0
+                   AND business_date BETWEEN %s AND %s ORDER BY business_date""", (m["id"], s0 - timedelta(days=sd), e0))
+    days = [(r["d"], Decimal(r["amount"])) for r in cur.fetchall()]
+    web_total = sum((a for d, a in days if d >= s0), ZERO)
+    if not credits:
+        return {"mode": m, "state": "none", "web": web_total, "bank": ZERO, "rows": [], "gap": ZERO}
+    bank_total = sum((Decimal(c["credit"]) for c in credits), ZERO)
+    wd = dict(days)
+    # compare like with like: website days s0 … (statement end − usual days) against bank credits s0 + usual days … end
+    B = cov["b"] - timedelta(days=sd)
+    web_w = sum((a for d, a in days if s0 <= d <= B), ZERO)
+    bank_w = sum((Decimal(c["credit"]) for c in credits if s0 + timedelta(days=sd) <= c["txn_date"] <= cov["b"]), ZERO)
+    gross = (bank_w / (1 - fee)).quantize(Decimal("0.01")) if fee else bank_w
+    diff = gross - web_w                     # + bank more, − bank less
+    # PhonePe / Paytm close their batches at their own time, so the first and last day can be split across two credits:
+    # up to one day's collection at each end is not a real difference
+    ends = [wd.get(s0 + timedelta(days=k), ZERO) for k in range(sd + 1)] + [wd.get(B - timedelta(days=k), ZERO) for k in range(sd + 1)]
+    edge = max(ends) if ends else ZERO
+    exact = Decimal("10")
+    # running difference by bank date: collected up to (date − usual days) minus received up to date
+    by_day = {}
+    for c in credits:
+        by_day.setdefault(c["txn_date"], ZERO)
+        by_day[c["txn_date"]] += Decimal(c["credit"])
+    rows, cb = [], ZERO
+    for d in sorted({d for d, _ in days if d >= s0} | set(by_day)):
+        cb += by_day.get(d, ZERO)
+        cw = sum((a for dd, a in days if s0 <= dd <= d - timedelta(days=sd)), ZERO)
+        rows.append({"d": d, "web": wd.get(d, ZERO), "bank": by_day.get(d, ZERO),
+                     "pending": cw - cb if d >= s0 + timedelta(days=sd) else None})
+    # if it is a real difference: where does the running difference step up / down and stay there?
+    gap_from = None
+    if abs(diff) > edge:
+        series = [(r["d"], r["pending"]) for r in rows if s0 + timedelta(days=sd) <= r["d"] <= cov["b"]]
+        best = None
+        for i in range(2, len(series) - 1):
+            before = sum(v for _, v in series[:i]) / i
+            after = sum(v for _, v in series[i:]) / (len(series) - i)
+            jump = after - before
+            if (diff < 0) == (jump > 0) and (best is None or abs(jump) > best[0]):
+                best = (abs(jump), series[i][0])
+        gap_from = best[1] - timedelta(days=sd) if best else None
+    if abs(diff) <= exact:
+        state = "ok"
+    elif abs(diff) <= edge:
+        state = "near"
+    else:
+        state = "short" if diff < 0 else "extra"
+    return {"mode": m, "state": state, "web": web_total, "bank": bank_total, "rows": list(reversed(rows)),
+            "web_w": web_w, "bank_w": bank_w, "diff": diff, "edge": edge, "from": s0, "to": B, "bank_from": s0 + timedelta(days=sd),
+            "bank_to": cov["b"], "sd": sd, "gap_from": gap_from, "credits": len(credits)}
+
+
+def day_problems(cur, modes, start, end, account_id):
     """The one-glance answer: is every digital day in the bank? Problems in plain words, oldest first."""
     probs, ok, wait, days = [], 0, 0, set()
     for m in modes:
@@ -492,6 +564,35 @@ def check_all(cur, modes, start, end, account_id):
     probs = [p for p in probs if not p.get("paired")]
     probs.sort(key=lambda p: (p["d"], p["mode"]["name"]))
     return {"probs": probs, "ok": ok, "wait": wait, "days": len(days), "modes": modes}
+
+
+
+
+def day_wise(cur, m, start, end):
+    """Most days of this mode settle as one exact amount → check day by day; otherwise check running totals."""
+    cur.execute("""SELECT COUNT(*) AS n FROM day_collections WHERE mode_id=%s AND amount > 0
+                   AND business_date BETWEEN %s AND %s""", (m["id"], start, end))
+    n = cur.fetchone()["n"]
+    cur.execute("""SELECT COUNT(DISTINCT business_date) AS k FROM bank_col_links WHERE mode_id=%s
+                   AND business_date BETWEEN %s AND %s""", (m["id"], start, end))
+    return n > 0 and cur.fetchone()["k"] >= n * 0.7
+
+
+def check_all(cur, modes, start, end, account_id):
+    """One answer per mode. Modes whose days settle one-to-one are checked day by day (a ₹500 slip on one day is
+    found); modes whose batches cut across days are checked on running totals."""
+    res = []
+    for m in modes:
+        if day_wise(cur, m, start, end):
+            d = day_problems(cur, [m], start, end, account_id)
+            res.append({"mode": m, "state": "days_ok" if not d["probs"] else "days", "probs": d["probs"], "okn": d["ok"],
+                        "wait": d["wait"], "rows": []})
+        else:
+            r = running_check(cur, m, start, end, account_id)
+            if r:
+                res.append(r)
+    probs = [r for r in res if r["state"] in ("short", "extra", "none", "days")]
+    return {"res": res, "probs": probs, "modes": modes, "ok": len(res) - len(probs)}
 
 
 # ------------------------------------------------------------------ pages
@@ -679,6 +780,20 @@ def mark(lid):
         audit(cur, "update", "bank_line", lid, f"{msg} {ln['txn_date']} {ln['credit'] or ln['debit']}")
     flash(msg, "success")
     return go_back(url_for("bank.index", account=ln["account_id"]))
+
+
+@bp.route("/bank/mode/<int:mid>/to", methods=["POST"])
+@login_required("bank")
+def mode_to(mid):
+    to = request.form.get("to") if request.form.get("to") in SETTLE_TO else "bank"
+    with db.tx() as cur:
+        cur.execute("UPDATE collection_modes SET settle_to=%s WHERE id=%s RETURNING name", (to, mid))
+        r = cur.fetchone()
+        if not r:
+            abort(404)
+        audit(cur, "update", "collection_modes", mid, f"{r['name']}: {SETTLE_TO[to]}")
+    flash(f"{r['name']}: {SETTLE_TO[to].lower()}.", "success")
+    return go_back(url_for("bank.index"))
 
 
 @bp.route("/bank/modes", methods=["POST"])
