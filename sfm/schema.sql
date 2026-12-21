@@ -1257,3 +1257,27 @@ END $$;
 DROP TRIGGER IF EXISTS purchase_bills_nodelete ON pump.purchase_bills;
 CREATE TRIGGER purchase_bills_nodelete BEFORE DELETE ON pump.purchase_bills
     FOR EACH ROW EXECUTE FUNCTION pump.forbid_change();
+
+-- ================================================================ v4.1: digital receipts reconcile
+-- which day's digital collection a bank credit paid (a credit may pay several days, a day may come in several credits)
+CREATE TABLE IF NOT EXISTS pump.bank_col_links (
+    id            SERIAL PRIMARY KEY,
+    line_id       INTEGER NOT NULL REFERENCES pump.bank_lines(id) ON DELETE CASCADE,
+    business_date DATE NOT NULL,
+    mode_id       INTEGER NOT NULL,
+    amount        NUMERIC(14,2) NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS bank_col_links_day ON pump.bank_col_links (business_date, mode_id);
+CREATE INDEX IF NOT EXISTS bank_col_links_line ON pump.bank_col_links (line_id);
+-- bank: the mode's money comes into the bank account; oil: adjusted in the oil company (HPCL) account; none: not tracked
+ALTER TABLE pump.collection_modes ADD COLUMN IF NOT EXISTS settle_to TEXT NOT NULL DEFAULT 'bank';
+ALTER TABLE pump.collection_modes ADD COLUMN IF NOT EXISTS fee_pct NUMERIC(5,2) NOT NULL DEFAULT 0;
+-- old single-day matches made before v4.1 get a link row
+INSERT INTO pump.bank_col_links (line_id, business_date, mode_id, amount)
+SELECT l.id, split_part(l.match_ref, ':', 2)::date, split_part(l.match_ref, ':', 3)::int, l.credit
+FROM pump.bank_lines l
+WHERE l.match_kind = 'collection' AND l.match_ref ~ '^col:\d{4}-\d{2}-\d{2}:\d+$'
+  AND NOT EXISTS (SELECT 1 FROM pump.bank_col_links k WHERE k.line_id = l.id);
+UPDATE pump.bank_lines SET match_ref = 'col:' || id
+WHERE match_kind = 'collection' AND match_ref ~ '^col:\d{4}-\d{2}-\d{2}:\d+$';

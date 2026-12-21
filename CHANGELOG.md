@@ -1,3 +1,13 @@
+## 4.1.0 — Digital receipts reconcile
+
+- Bank & POS reads Axis Bank statements (one Amount column with Debit/Credit) — before, every Axis line was read as money in.
+- **Digital receipts reconcile**: each PhonePe / Paytm / card settlement in the bank is tied to the day it was collected in
+  Daily Closing, by the narration words set per mode. Same-day first, then the mode's usual days (+4 more); a day paid in 2–3
+  credits and 2–3 days paid in one credit are found too. Charges allowed per mode (0% for UPI).
+- Choose which modes to show; per day: our amount, bank amount, settled / short / extra / not in bank / waiting, and the
+  bank date. Credits in the bank not tied to any day are listed with "Tie to day". HP Pay / HPCL OTP can be marked as
+  "adjusted in the HPCL account" so they are not shown as missing. "Redo automatic matches" keeps hand marks.
+
 ## 4.0.0 — Accounts & Stock books
 
 New sidebar section **Accounts & Stock** (each book can be switched off per pump in FleetPump):

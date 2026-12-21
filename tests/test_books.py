@@ -265,6 +265,7 @@ check(r.status_code == 200 and ok, "e-way bill JSON for the portal")
 check(o.get(f"/tanker-sales/{sid}").status_code == 200 and o.get("/tanker-sales/register.xlsx").status_code == 200, "sale page + Excel")
 
 print("Bank statement & POS settlement")
+sql("UPDATE pump.collection_modes SET fee_pct=1 WHERE name='PhonePe'")   # this account's PhonePe keeps up to 1% charges
 o.post("/bank/account", {"name": "SBI current", "acc_last4": "1234"})
 acc = one("SELECT id FROM pump.bank_accounts")
 csv_text = ("Statement of account\nTxn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance\n"
@@ -291,6 +292,66 @@ check(has(r, "₹40.00"), "settlement shows ₹40 charges")
 ln = one("SELECT id FROM pump.bank_lines WHERE match_kind IS NULL")
 o.post(f"/bank/line/{ln}", {"kind": "other", "note": "Owner's friend"})
 check(one("SELECT COUNT(*) FROM pump.bank_lines WHERE match_kind IS NULL") == 0, "everything matched")
+
+print("Axis-style statement: digital receipts reconcile")
+from openpyxl import Workbook  # noqa
+sql("INSERT INTO pump.collection_modes (name, sort) VALUES ('Paytm', 9)")
+modes = dict(sql("SELECT name, id FROM pump.collection_modes"))
+sql("UPDATE pump.collection_modes SET match_words='PAYTM PAYMENTS' WHERE name='Paytm'")
+o.post("/bank/modes", {f"days_{modes['PhonePe']}": "1", f"words_{modes['PhonePe']}": "PHONEPE", f"to_{modes['PhonePe']}": "bank",
+                       f"fee_{modes['PhonePe']}": "0", f"days_{modes['HP Pay']}": "1", f"words_{modes['HP Pay']}": "",
+                       f"to_{modes['HP Pay']}": "oil", f"fee_{modes['HP Pay']}": "0"})
+check(one("SELECT settle_to FROM pump.collection_modes WHERE name='HP Pay'") == "oil", "HP Pay set to settle in the HPCL account")
+D1, D2, D3, D4, D5, D6 = (T - timedelta(days=k) for k in (12, 11, 10, 9, 8, 7))
+cols = {(D1, "PhonePe"): "50000.00",   # same day credit
+        (D2, "PhonePe"): "61000.25",   # next day credit
+        (D3, "PhonePe"): "90000.00",   # paid in two credits
+        (D4, "Paytm"): "10000.00", (D5, "Paytm"): "15000.00",   # two days in one credit
+        (D6, "PhonePe"): "70000.00",   # typed wrong (bank has 69,500)
+        (D6, "HP Pay"): "8000.00"}
+for (d, m), a in cols.items():
+    sql("INSERT INTO pump.days (business_date) VALUES (%s) ON CONFLICT DO NOTHING", (d,))
+    sql("INSERT INTO pump.day_collections (business_date, mode_id, amount) VALUES (%s,%s,%s) ON CONFLICT (business_date, mode_id) DO UPDATE SET amount=EXCLUDED.amount", (d, modes[m], a))
+wb = Workbook(); ws = wb.active
+ws.append(["Name :- SAI FUEL MART"]); ws.append([]); ws.append(["Statement of Account No - 9240 for the period"])
+ws.append(["S.NO", "Transaction Date (dd/mm/yyyy)", "Value Date (dd/mm/yyyy)", "Particulars", "Amount(INR)", "Debit/Credit",
+           "Balance(INR)", "Cheque Number", "Branch Name(SOL)"])
+ws.append(["1", "", "", "OPENING BALANCE", "", "", "3,533.01", "", "ANGUL"])
+def ln(n, d, txt, amt, dc):
+    ws.append([str(n), d.strftime("%d/%m/%Y"), d.strftime("%d/%m/%Y"), txt, amt, dc, "1,00,000.00", "", "ANGUL [OR] (100)"])
+ln(2, D1, "IFT/PB0333965980/PHONEPE/F09 M1zrh6hlp2v0Redemptio/", "50,000.00", "CR")
+ln(3, D3, "IFT/PB0334419088/PHONEPE/F09 M1zrh6hlp2v0Redemptio/", "61,000.25", "CR")
+ln(4, D4, "IFT/PB0334419111/PHONEPE/F09 M1zrh6hlp2v0Redemptio/", "60,000.00", "CR")
+ln(5, D4, "IFT/PB0334419222/PHONEPE/F09 M1zrh6hlp2v0Redemptio/", "30,000.00", "CR")
+ln(6, D6, "IFT/PB0334524365/PAYTM PAYMENTS SERVICES LIMITED/0/", "25,000.00", "CR")
+ln(7, T - timedelta(days=6), "IFT/PB0334524999/PHONEPE/F09 M1zrh6hlp2v0Redemptio/", "69,500.00", "CR")
+ln(8, D5, "INB/RTGS/UTIBR62026110219441483/SAI FUEL MART/ICICI BANK LIMITED//////", "3,84,000.00", "DR")
+ws.append(["159", "", "", "TRANSACTION TOTAL DR/CR", "3,84,000.00/2,95,500.25", "", "", "", ""])
+buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+o.post("/bank/account", {"name": "Axis current", "acc_last4": "2322"})
+ax = one("SELECT id FROM pump.bank_accounts WHERE name='Axis current'")
+r = o.post("/bank/upload", {"account_id": ax, "file": (buf, "Account_Statement_Report.XLSX")}, content_type="multipart/form-data")
+check(one("SELECT COUNT(*) FROM pump.bank_lines WHERE account_id=%s", (ax,)) == 7, "7 Axis lines read")
+check(one("SELECT debit FROM pump.bank_lines WHERE account_id=%s AND narration LIKE 'INB/RTGS%%'", (ax,)) == Decimal("384000.00"),
+      "Axis DR line read as money out")
+link = {(d, m): a for d, m, a in sql("SELECT business_date, mode_id, SUM(amount) FROM pump.bank_col_links GROUP BY 1, 2")}
+check(link.get((D1, modes["PhonePe"])) == Decimal("50000.00"), "same-day PhonePe settled")
+check(link.get((D2, modes["PhonePe"])) == Decimal("61000.25"), "next-day PhonePe settled")
+check(link.get((D3, modes["PhonePe"])) == Decimal("90000.00"), "a day paid in two credits settled")
+check(link.get((D4, modes["Paytm"])) == Decimal("10000.00") and link.get((D5, modes["Paytm"])) == Decimal("15000.00"),
+      "two Paytm days paid in one credit settled")
+check((D6, modes["PhonePe"]) not in link, "a day typed wrong is not tied by itself")
+r = o.get(f"/bank?account={ax}&start={D1.isoformat()}&end={T.isoformat()}")
+check(has(r, "not tied to any day") and has(r, "HPCL a/c"), "untied credit listed; HP Pay shown as HPCL account")
+r = o.get(f"/bank?account={ax}&start={D1.isoformat()}&end={T.isoformat()}&m={modes['Paytm']}")
+check(has(r, "Paytm") and not has(r, ">PhonePe<br>"), "show only the chosen modes")
+lid6 = one("SELECT id FROM pump.bank_lines WHERE credit=69500")
+o.post(f"/bank/line/{lid6}", {"kind": "collection", "mode_id": modes["PhonePe"], "col_date": D6.isoformat()})
+r = o.get(f"/bank?account={ax}&start={D1.isoformat()}&end={T.isoformat()}")
+check(has(r, "short ₹500.00"), "tied by hand: short ₹500 shown")
+o.post("/bank/rematch", {"account_id": ax, "start": D1.isoformat(), "end": T.isoformat(), "fresh": "1"})
+check(one("SELECT COUNT(*) FROM pump.bank_lines WHERE account_id=%s AND match_kind='collection'", (ax,)) == 6,
+      "redo automatic matches keeps hand marks and re-finds the rest")
 
 print("Reports")
 r = o.get(f"/gst-vat?start={Y.isoformat()}&end={T.isoformat()}")

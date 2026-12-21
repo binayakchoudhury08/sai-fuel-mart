@@ -22,8 +22,10 @@ bp = Blueprint("bank", __name__)
 MATCH_KINDS = OrderedDict([("collection", "Digital collection settled"), ("party_payment", "Party payment"),
                            ("vendor_payment", "Vendor payment"), ("cash_deposit", "Cash deposited"),
                            ("charges", "Bank / MDR charges"), ("other", "Other (explained)")])
-DEFAULT_WORDS = {"phonepe": "PHONEPE", "card": "CARD SETTL,POS,MERCH", "hp pay": "HPPAY,HP PAY,HPCL",
-                 "fleet": "FLEET,HPCL", "upi": "UPI"}
+DEFAULT_WORDS = {"phonepe": "PHONEPE", "paytm": "PAYTM", "card": "CARD SETTL,POS,MERCH", "hp pay": "HPPAY,HP PAY",
+                 "otp": "HPCL OTP,FLEET", "fleet": "FLEET", "bharatpe": "BHARATPE", "gpay": "GOOGLE PAY,GPAY"}
+SETTLE_TO = OrderedDict([("bank", "Comes into the bank"), ("oil", "Adjusted in the oil company (HPCL) account"),
+                         ("none", "Don't check")])
 
 
 # ------------------------------------------------------------------ reading a statement
@@ -89,6 +91,11 @@ def parse_statement(rows):
                                                                                   "amount")):
             head_i = i
             for j, c in enumerate(cells):
+                cc = c.replace(" ", "")
+                if cc in ("debit/credit", "credit/debit", "dr/cr", "cr/dr", "type", "txntype", "drcr", "crdr",
+                          "transactiontype"):
+                    cols.setdefault("type", j)
+                    continue
                 if "date" in c and "value" not in c and "date" not in cols:
                     cols["date"] = j
                 elif "value" in c and "date" in c:
@@ -105,8 +112,6 @@ def parse_statement(rows):
                     cols.setdefault("bal", j)
                 elif "amount" in c:
                     cols.setdefault("amount", j)
-                elif c in ("type", "cr/dr", "dr/cr", "txn type"):
-                    cols.setdefault("type", j)
             break
     if head_i is None or "date" not in cols or not ({"debit", "credit"} <= set(cols) or "amount" in cols):
         raise UserError("Could not find the Date / Debit / Credit columns in this file. Download the statement as "
@@ -124,7 +129,9 @@ def parse_statement(rows):
         if "amount" in cols and not ({"debit", "credit"} <= set(cols)):
             amt = _dec(g("amount")) or ZERO
             t = low(g("type"))
-            dr = abs(amt) if (t.startswith("d") or amt < 0) else ZERO
+            if not t and "amount" in cols and "type" not in cols:
+                t = "dr" if amt < 0 else "cr"
+            dr = abs(amt) if (t.startswith("d") or (not t and amt < 0)) else ZERO
             cr = abs(amt) if not dr else ZERO
         else:
             dr, cr = abs(_dec(g("debit")) or ZERO), abs(_dec(g("credit")) or ZERO)
@@ -137,7 +144,7 @@ def parse_statement(rows):
     return out
 
 
-# ------------------------------------------------------------------ matching
+# ------------------------------------------------------------------ digital receipts: auto reconcile
 def _words(mode):
     w = (mode["match_words"] or "").strip()
     if not w:
@@ -146,20 +153,147 @@ def _words(mode):
     return [norm(x) for x in w.split(",") if x.strip()]
 
 
+def mode_of(text, modes):
+    """The collection mode whose narration words appear in a bank line (the longest word wins)."""
+    t = norm(text)
+    best = None
+    for m in modes:
+        for w in _words(m):
+            if w and w in t and (best is None or len(w) > best[0]):
+                best = (len(w), m)
+    return best[1] if best else None
+
+
+def _slack(want, m):
+    """How far below the collection a settlement may be (charges) and how far either side (rounding)."""
+    want = Decimal(want)
+    fee = want * Decimal(m["fee_pct"] or 0) / 100
+    r = max(Decimal("2"), (want * Decimal("0.001")).quantize(Decimal("0.01")))
+    return fee, r
+
+
+def _fits(want, got, m):
+    fee, r = _slack(want, m)
+    return want - fee - r <= got <= want + r
+
+
+def reconcile_digital(cur, start, end, account_id=None):
+    """Tie every unmatched bank credit that carries a mode's narration words to the day(s) it paid.
+    Order of tries, for each mode: (1) one credit = one day, same amount to the rupee, (2) one credit = one day within
+    charges, (3) two or three credits = one day (split settlements), (4) one credit = two or three days in a row
+    (weekend / holiday batches). Earlier settlement lag counts first: same day, then the mode's usual days, then up to 4 more."""
+    cur.execute("SELECT * FROM collection_modes WHERE active AND settle_to='bank' ORDER BY sort, id")
+    modes = [m for m in cur.fetchall() if _words(m)]
+    if not modes:
+        return 0
+    span = max(int(m["settle_days"] or 1) for m in modes) + 5
+    q = """SELECT * FROM bank_lines WHERE match_kind IS NULL AND credit > 0 AND txn_date BETWEEN %s AND %s"""
+    args = [start, end + timedelta(days=span)]
+    if account_id:
+        q += " AND account_id=%s"
+        args.append(account_id)
+    cur.execute(q + " ORDER BY txn_date, id FOR UPDATE", args)
+    by_mode = {}
+    for ln in cur.fetchall():
+        m = mode_of(ln["narration"] + " " + ln["reference"], modes)
+        if m:
+            by_mode.setdefault(m["id"], []).append(dict(ln, credit=Decimal(ln["credit"])))
+    cur.execute("""SELECT dc.business_date, dc.mode_id, dc.amount - COALESCE((SELECT SUM(k.amount) FROM bank_col_links k
+                       WHERE k.business_date=dc.business_date AND k.mode_id=dc.mode_id), 0) AS left
+                   FROM day_collections dc WHERE dc.amount > 0 AND dc.business_date BETWEEN %s AND %s
+                   ORDER BY dc.business_date""", (start - timedelta(days=span), end))
+    days = {}
+    for r in cur.fetchall():
+        if Decimal(r["left"]) > 1:
+            days.setdefault(r["mode_id"], []).append({"d": r["business_date"], "want": Decimal(r["left"]), "done": False})
+    n = 0
+    for m in modes:
+        lines, ds = by_mode.get(m["id"], []), days.get(m["id"], [])
+        if not lines or not ds:
+            continue
+        sd = int(m["settle_days"] or 1)
+
+        def window(d):
+            return [ln for ln in lines if not ln.get("used") and 0 <= (ln["txn_date"] - d).days <= sd + 4]
+
+        def lag_rank(ln, d):
+            lag = (ln["txn_date"] - d).days
+            return 0 if lag == 0 else (1 if lag == sd else 2 + lag)
+
+        def link(day_list, line_list, how):
+            nonlocal n
+            total_want = sum((x["want"] for x in day_list), ZERO)
+            for ln in line_list:
+                ln["used"] = True
+                for x in day_list:
+                    share = (ln["credit"] * x["want"] / total_want).quantize(Decimal("0.01")) if len(day_list) > 1 else ln["credit"]
+                    cur.execute("INSERT INTO bank_col_links (line_id, business_date, mode_id, amount) VALUES (%s,%s,%s,%s)",
+                                (ln["id"], x["d"], m["id"], share))
+                note = f"{m['name']} of " + " + ".join(f"{x['d']:%d %b}" for x in day_list) + \
+                       (f" ({how})" if how else "")
+                got = sum((y["credit"] for y in line_list), ZERO)
+                fee = total_want - got
+                if fee > 1:
+                    note += f" · charges {inr(fee)}"
+                cur.execute("""UPDATE bank_lines SET match_kind='collection', match_ref=%s, match_note=%s, matched_by='auto',
+                               matched_at=NOW() WHERE id=%s""", (f"col:{ln['id']}", note, ln["id"]))
+                n += 1
+            for x in day_list:
+                x["done"] = True
+
+        # 1 + 2: one credit for one day — exact first, then within charges
+        for exact in (True, False):
+            for x in ds:
+                if x["done"]:
+                    continue
+                c = [ln for ln in window(x["d"]) if (abs(ln["credit"] - x["want"]) <= 1 if exact else _fits(x["want"], ln["credit"], m))]
+                if c:
+                    c.sort(key=lambda ln: (lag_rank(ln, x["d"]), abs(ln["credit"] - x["want"])))
+                    link([x], [c[0]], "")
+        # 3: several credits for one day
+        from itertools import combinations
+        for x in ds:
+            if x["done"]:
+                continue
+            w = sorted(window(x["d"]), key=lambda ln: lag_rank(ln, x["d"]))[:10]
+            hit = None
+            for k in (2, 3):
+                for combo in combinations(w, k):
+                    if _fits(x["want"], sum((ln["credit"] for ln in combo), ZERO), m):
+                        hit = combo
+                        break
+                if hit:
+                    break
+            if hit:
+                link([x], list(hit), f"in {len(hit)} parts")
+        # 4: one credit for two or three days in a row
+        open_days = [x for x in ds if not x["done"]]
+        for i, x in enumerate(open_days):
+            if x["done"]:
+                continue
+            for k in (2, 3):
+                group = open_days[i:i + k]
+                if len(group) < k or any(g["done"] for g in group) or (group[-1]["d"] - group[0]["d"]).days != k - 1:
+                    continue
+                want = sum((g["want"] for g in group), ZERO)
+                c = [ln for ln in window(group[-1]["d"]) if _fits(want, ln["credit"], m)]
+                if c:
+                    c.sort(key=lambda ln: (lag_rank(ln, group[-1]["d"]), abs(ln["credit"] - want)))
+                    link(group, [c[0]], f"{k} days together")
+                    break
+    return n
+
+
 def auto_match(cur, account_id, start, end):
-    """Match unmatched lines of one account between start and end. Returns how many were matched."""
+    """Digital receipts first, then party / vendor bank payments, cash deposits and charges."""
+    n = reconcile_digital(cur, start, end, account_id)
     cur.execute("""SELECT * FROM bank_lines WHERE account_id=%s AND match_kind IS NULL AND txn_date BETWEEN %s AND %s
                    ORDER BY txn_date, id FOR UPDATE""", (account_id, start, end))
     lines = [dict(r) for r in cur.fetchall()]
     if not lines:
-        return 0
+        return n
     cur.execute("SELECT match_ref FROM bank_lines WHERE match_ref IS NOT NULL")
     used = {r["match_ref"] for r in cur.fetchall()}
-    cur.execute("SELECT * FROM collection_modes")
-    modes = {m["id"]: m for m in cur.fetchall()}
-    cur.execute("""SELECT business_date, mode_id, amount FROM day_collections WHERE amount > 0
-                   AND business_date BETWEEN %s AND %s""", (start - timedelta(days=7), end))
-    colls = cur.fetchall()
     cur.execute("""SELECT t.id, t.business_date, t.credit, t.reference, p.name FROM party_txns t JOIN parties p ON p.id=t.party_id
                    WHERE t.kind='payment' AND NOT t.voided AND t.pay_mode IN ('Bank transfer','Cheque')
                    AND t.business_date BETWEEN %s AND %s""", (start - timedelta(days=10), end))
@@ -168,7 +302,6 @@ def auto_match(cur, account_id, start, end):
                    WHERE t.kind='payment' AND NOT t.voided AND t.pay_mode IN ('Bank transfer','Cheque','UPI')
                    AND t.business_date BETWEEN %s AND %s""", (start - timedelta(days=10), end + timedelta(days=3)))
     vpays = cur.fetchall()
-    n = 0
 
     def put(line, kind, ref, note):
         nonlocal n
@@ -181,7 +314,6 @@ def auto_match(cur, account_id, start, end):
         txt = norm(ln["narration"] + " " + ln["reference"])
         amt = Decimal(ln["credit"]) or Decimal(ln["debit"])
         if ln["credit"] > 0:
-            # 1. a party's bank payment: same amount, within 10 days after it was booked; reference seen in the narration wins
             cands = [p for p in pays if Decimal(p["credit"]) == amt and f"pp:{p['id']}" not in used
                      and 0 <= (ln["txn_date"] - p["business_date"]).days <= 10]
             cands.sort(key=lambda p: (0 if p["reference"] and norm(p["reference"]) in txt else 1,
@@ -189,31 +321,6 @@ def auto_match(cur, account_id, start, end):
             if cands and (len(cands) == 1 or (cands[0]["reference"] and norm(cands[0]["reference"]) in txt)):
                 p = cands[0]
                 put(ln, "party_payment", f"pp:{p['id']}", f"{p['name']} {p['business_date']:%d %b}")
-                continue
-            # 2. a day's digital collection settling (net of charges up to 3%)
-            best = None
-            for c in colls:
-                m = modes.get(c["mode_id"])
-                key = f"col:{c['business_date']}:{c['mode_id']}"
-                if not m or key in used:
-                    continue
-                lag = (ln["txn_date"] - c["business_date"]).days
-                if not (0 <= lag <= int(m["settle_days"] or 1) + 3):
-                    continue
-                want = Decimal(c["amount"])
-                if not (want * Decimal("0.97") <= amt <= want):
-                    continue
-                words = _words(m)
-                if words and not any(w in txt for w in words):
-                    continue
-                score = (want - amt, abs(lag - int(m["settle_days"] or 1)))
-                if best is None or score < best[0]:
-                    best = (score, c, m, key)
-            if best:
-                _, c, m, key = best
-                fee = Decimal(c["amount"]) - amt
-                put(ln, "collection", key, f"{m['name']} of {c['business_date']:%d %b}"
-                    + (f" · charges {inr(fee)}" if fee else ""))
                 continue
             if re.search(r"\b(cash dep|by cash|cash deposit|csh dep)", txt):
                 put(ln, "cash_deposit", f"cd:{ln['id']}", "Cash deposit")
@@ -225,13 +332,79 @@ def auto_match(cur, account_id, start, end):
                 v = cands[0]
                 put(ln, "vendor_payment", f"vp:{v['id']}", f"{v['name']} {v['business_date']:%d %b}")
                 continue
-            if amt <= 5000 and re.search(r"\b(charge|chrg|chgs|mdr|sms|gst|commission|fee)", txt):
+            if amt <= 5000 and re.search(r"\b(charge|chrg|chgs|mdr|sms|gst|commission|fee|int coll)", txt):
                 put(ln, "charges", f"ch:{ln['id']}", "Bank charges")
                 continue
     return n
 
 
+def settlement(cur, start, end, mode_ids=None):
+    """Our digital collection of each day vs what reached the bank for it."""
+    cur.execute("SELECT * FROM collection_modes WHERE active ORDER BY sort, id")
+    modes = [m for m in cur.fetchall() if m["settle_to"] != "none"]
+    if mode_ids:
+        modes = [m for m in modes if m["id"] in mode_ids]
+    mids = [m["id"] for m in modes] or [0]
+    cur.execute("""SELECT business_date, mode_id, amount FROM day_collections
+                   WHERE amount > 0 AND business_date BETWEEN %s AND %s AND mode_id = ANY(%s)""", (start, end, mids))
+    col = {(r["business_date"], r["mode_id"]): Decimal(r["amount"]) for r in cur.fetchall()}
+    cur.execute("""SELECT k.business_date, k.mode_id, SUM(k.amount) AS got, ARRAY_AGG(DISTINCT l.txn_date) AS on_dates
+                   FROM bank_col_links k JOIN bank_lines l ON l.id=k.line_id
+                   WHERE k.business_date BETWEEN %s AND %s AND k.mode_id = ANY(%s) GROUP BY 1, 2""", (start, end, mids))
+    got = {(r["business_date"], r["mode_id"]): r for r in cur.fetchall()}
+    t = today_()
+    dates = sorted({d for d, _ in col} | {d for d, _ in got}, reverse=True)
+    rows, summary = [], {m["id"]: {"mode": m, "collected": ZERO, "settled": ZERO, "diff": ZERO, "ok": 0, "bad": 0, "wait": 0}
+                         for m in modes}
+    for d in dates:
+        cells = {}
+        for m in modes:
+            want = col.get((d, m["id"]), ZERO)
+            g = got.get((d, m["id"]))
+            have = Decimal(g["got"]) if g else ZERO
+            if not want and not have:
+                continue
+            c = {"want": want, "have": have, "on": sorted(g["on_dates"]) if g else [], "diff": want - have}
+            if m["settle_to"] == "oil":
+                c["status"] = "oil"
+            elif have and _fits(want, have, m):
+                c["status"] = "ok"
+            elif have and have < want:
+                c["status"] = "short"
+            elif have:
+                c["status"] = "over"
+            elif (t - d).days <= int(m["settle_days"] or 1) + 1:
+                c["status"] = "wait"
+            else:
+                c["status"] = "missing"
+            cells[m["id"]] = c
+            s = summary[m["id"]]
+            s["collected"] += want
+            s["settled"] += have
+            if m["settle_to"] == "bank":
+                s["diff"] += want - have if c["status"] != "wait" else ZERO
+                s["ok" if c["status"] == "ok" else ("wait" if c["status"] == "wait" else "bad")] += 1
+        if cells:
+            rows.append({"d": d, "cells": cells})
+    if not mode_ids:     # nothing picked: show only the modes that had money in these dates
+        busy = {mid for r in rows for mid in r["cells"]}
+        modes = [m for m in modes if m["id"] in busy]
+        summary = {k: v for k, v in summary.items() if k in busy}
+    return {"modes": modes, "rows": rows, "summary": summary}
+
+
+def today_():
+    from ..util import today
+    return today()
+
+
 # ------------------------------------------------------------------ pages
+def _mode_filter(modes):
+    raw = request.args.getlist("m")
+    ids = {int(x) for x in raw if x.isdigit()}
+    return ids or None
+
+
 @bp.route("/bank")
 @login_required("bank")
 def index():
@@ -243,49 +416,38 @@ def index():
         accounts = cur.fetchall()
         if not acc and accounts:
             acc = accounts[0]["id"]
-        where = "account_id=%s AND txn_date BETWEEN %s AND %s"
+        cur.execute("SELECT * FROM collection_modes WHERE active ORDER BY sort, name")
+        modes = cur.fetchall()
+        sel = _mode_filter(modes)
+        cur.execute("""SELECT * FROM bank_lines WHERE account_id=%s AND txn_date BETWEEN %s AND %s
+                       ORDER BY txn_date DESC, id DESC LIMIT 1500""", (acc, start, end))
+        all_lines = cur.fetchall()
+        for ln in all_lines:
+            mm = mode_of(ln["narration"] + " " + ln["reference"], [m for m in modes if m["settle_to"] == "bank"]) \
+                if ln["credit"] else None
+            ln["mode_id"] = mm["id"] if mm else None
         if show == "open":
-            where += " AND match_kind IS NULL"
-        cur.execute(f"SELECT * FROM bank_lines WHERE {where} ORDER BY txn_date DESC, id DESC LIMIT 600", (acc, start, end))
-        lines = cur.fetchall()
+            lines = [x for x in all_lines if not x["match_kind"]]
+        elif show.startswith("m") and show[1:].isdigit():
+            lines = [x for x in all_lines if x["mode_id"] == int(show[1:])]
+        else:
+            lines = all_lines
         cur.execute("""SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE match_kind IS NULL) AS open,
-                              COALESCE(SUM(credit),0) AS cr, COALESCE(SUM(debit),0) AS dr,
                               COALESCE(SUM(credit) FILTER (WHERE match_kind IS NULL),0) AS open_cr,
                               COALESCE(SUM(debit) FILTER (WHERE match_kind IS NULL),0) AS open_dr
                        FROM bank_lines WHERE account_id=%s AND txn_date BETWEEN %s AND %s""", (acc, start, end))
         stats = cur.fetchone()
-        cur.execute("SELECT * FROM bank_uploads WHERE account_id=%s ORDER BY id DESC LIMIT 8", (acc,))
+        cur.execute("SELECT * FROM bank_uploads WHERE account_id=%s ORDER BY id DESC LIMIT 6", (acc,))
         uploads = cur.fetchall()
-        cur.execute("SELECT * FROM collection_modes WHERE active ORDER BY sort, name")
-        modes = cur.fetchall()
-        settle = settlement(cur, start, end)
+        settle = settlement(cur, start, end, sel)
+    extra = {}
+    for ln in all_lines:
+        if ln["mode_id"] and not ln["match_kind"] and (not sel or ln["mode_id"] in sel):
+            extra.setdefault(ln["mode_id"], []).append(ln)
     return render_template("books/bank.html", accounts=accounts, acc=acc, lines=lines, stats=stats, uploads=uploads,
-                           start=start, end=end, show=show, KINDS=MATCH_KINDS, modes=modes, settle=settle,
-                           words={m["id"]: ", ".join(_words(m)).upper() for m in modes})
-
-
-def settlement(cur, start, end):
-    """POS / UPI settlement: what each digital mode collected per day vs what reached the bank."""
-    cur.execute("""SELECT dc.business_date, dc.mode_id, cm.name, dc.amount FROM day_collections dc
-                   JOIN collection_modes cm ON cm.id=dc.mode_id
-                   WHERE dc.amount > 0 AND dc.business_date BETWEEN %s AND %s ORDER BY dc.business_date DESC, cm.sort""",
-                (start, end))
-    rows = [dict(r) for r in cur.fetchall()]
-    cur.execute("""SELECT match_ref, SUM(credit) AS got, MIN(txn_date) AS on_date FROM bank_lines
-                   WHERE match_kind='collection' GROUP BY match_ref""")
-    got = {r["match_ref"]: r for r in cur.fetchall()}
-    tot = {"collected": ZERO, "settled": ZERO, "charges": ZERO, "pending": ZERO}
-    for r in rows:
-        g = got.get(f"col:{r['business_date']}:{r['mode_id']}")
-        r["settled"] = Decimal(g["got"]) if g else ZERO
-        r["on"] = g["on_date"] if g else None
-        r["charges"] = (Decimal(r["amount"]) - r["settled"]) if g else ZERO
-        r["pending"] = ZERO if g else Decimal(r["amount"])
-        tot["collected"] += Decimal(r["amount"])
-        tot["settled"] += r["settled"]
-        tot["charges"] += r["charges"]
-        tot["pending"] += r["pending"]
-    return {"rows": rows, "tot": tot}
+                           start=start, end=end, show=show, KINDS=MATCH_KINDS, modes=modes, settle=settle, sel=sel or set(),
+                           extra=extra, SETTLE_TO=SETTLE_TO, words={m["id"]: ", ".join(_words(m)).upper() for m in modes},
+                           mname={m["id"]: m["name"] for m in modes})
 
 
 @bp.route("/bank/account", methods=["POST"])
@@ -293,7 +455,7 @@ def settlement(cur, start, end):
 def save_account():
     name = clean(request.form.get("name"), 60)
     if not name:
-        raise UserError("Name the account (e.g. SBI current account).")
+        raise UserError("Name the account (e.g. Axis current account).")
     aid = int_arg("id")
     with db.tx() as cur:
         claim_form_token(cur)
@@ -338,7 +500,7 @@ def upload():
                 added += 1
         lo, hi = min(r["date"] for r in rows), max(r["date"] for r in rows)
         cur.execute("UPDATE bank_uploads SET rows=%s, date_from=%s, date_to=%s WHERE id=%s", (added, lo, hi, uid))
-        matched = auto_match(cur, acc, lo, hi)
+        matched = auto_match(cur, acc, lo - timedelta(days=10), hi)
         audit(cur, "create", "bank_upload", uid, f"Bank statement {fs.filename}: {added} new lines, {matched} matched")
     flash(f"{added} new line(s) read ({len(rows) - added} already there). {matched} matched by themselves.", "success")
     return redirect(url_for("bank.index", account=acc, start=lo.isoformat(), end=hi.isoformat()))
@@ -351,8 +513,14 @@ def rematch():
     start = parse_date(request.form.get("start"))
     end = parse_date(request.form.get("end"))
     with db.tx() as cur:
+        if request.form.get("fresh"):
+            cur.execute("""DELETE FROM bank_col_links WHERE line_id IN (SELECT id FROM bank_lines WHERE account_id=%s
+                           AND matched_by='auto' AND txn_date BETWEEN %s AND %s)""", (acc, start, end + timedelta(days=10)))
+            cur.execute("""UPDATE bank_lines SET match_kind=NULL, match_ref=NULL, match_note='', matched_by=NULL, matched_at=NULL
+                           WHERE account_id=%s AND matched_by='auto' AND txn_date BETWEEN %s AND %s""",
+                        (acc, start, end + timedelta(days=10)))
         n = auto_match(cur, acc, start, end)
-    flash(f"{n} more line(s) matched.", "success" if n else "info")
+    flash(f"{n} line(s) matched.", "success" if n else "info")
     return go_back(url_for("bank.index", account=acc))
 
 
@@ -366,6 +534,7 @@ def mark(lid):
         ln = cur.fetchone()
         if not ln:
             abort(404)
+        cur.execute("DELETE FROM bank_col_links WHERE line_id=%s", (lid,))
         if kind == "clear":
             cur.execute("UPDATE bank_lines SET match_kind=NULL, match_ref=NULL, match_note='', matched_by=NULL, matched_at=NULL "
                         "WHERE id=%s", (lid,))
@@ -375,12 +544,27 @@ def mark(lid):
                 raise UserError("Choose what this line is.")
             ref = f"m:{lid}"
             if kind == "collection":
-                d = parse_date(request.form.get("col_date"), "Collection date")
+                if not ln["credit"]:
+                    raise UserError("Only money coming in can be a digital collection.")
                 mid = int_arg("mode_id")
-                ref = f"col:{d}:{mid}"
-                cur.execute("SELECT 1 FROM bank_lines WHERE match_ref=%s AND id<>%s", (ref, lid))
-                if cur.fetchone() and not request.form.get("part"):
-                    raise UserError("That day's collection is already matched to another line.")
+                cur.execute("SELECT name FROM collection_modes WHERE id=%s", (mid,))
+                mo = cur.fetchone()
+                if not mo:
+                    raise UserError("Choose the mode.")
+                ds = sorted({parse_date(x, "Collection date") for x in request.form.getlist("col_date") if x})
+                if not ds:
+                    raise UserError("Choose the day it paid for.")
+                cur.execute("SELECT business_date, amount FROM day_collections WHERE mode_id=%s AND business_date = ANY(%s)",
+                            (mid, ds))
+                w = {r["business_date"]: Decimal(r["amount"]) for r in cur.fetchall()}
+                tot = sum(w.values(), ZERO) or Decimal(len(ds))
+                for d in ds:
+                    share = (Decimal(ln["credit"]) * (w.get(d, ZERO) or 1) / tot).quantize(Decimal("0.01")) if len(ds) > 1 \
+                        else Decimal(ln["credit"])
+                    cur.execute("INSERT INTO bank_col_links (line_id, business_date, mode_id, amount) VALUES (%s,%s,%s,%s)",
+                                (lid, d, mid, share))
+                ref = f"col:{lid}"
+                note = note or f"{mo['name']} of " + " + ".join(f"{d:%d %b}" for d in ds)
             elif kind == "other" and not note:
                 raise UserError("Write what this line is.")
             cur.execute("""UPDATE bank_lines SET match_kind=%s, match_ref=%s, match_note=%s, matched_by=%s, matched_at=NOW()
@@ -402,8 +586,13 @@ def modes():
                     dd = max(0, min(15, int(request.form.get(f"days_{m['id']}") or 1)))
                 except ValueError:
                     dd = 1
-                cur.execute("UPDATE collection_modes SET settle_days=%s, match_words=%s WHERE id=%s",
-                            (dd, clean(request.form.get(f"words_{m['id']}"), 200), m["id"]))
-        audit(cur, "update", "collection_modes", "bank", "Settlement days / bank words")
-    flash("Settlement settings saved.", "success")
+                to = request.form.get(f"to_{m['id']}") if request.form.get(f"to_{m['id']}") in SETTLE_TO else "bank"
+                try:
+                    fee = max(Decimal(0), min(Decimal(5), Decimal(request.form.get(f"fee_{m['id']}") or 0)))
+                except Exception:
+                    fee = Decimal(0)
+                cur.execute("UPDATE collection_modes SET settle_days=%s, match_words=%s, settle_to=%s, fee_pct=%s WHERE id=%s",
+                            (dd, clean(request.form.get(f"words_{m['id']}"), 200), to, fee, m["id"]))
+        audit(cur, "update", "collection_modes", "bank", "Digital receipts: settlement days / bank words / where it settles")
+    flash("Saved. Press “Match again” to use the new settings on lines already uploaded.", "success")
     return go_back(url_for("bank.index"))

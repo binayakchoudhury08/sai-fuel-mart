@@ -2,51 +2,79 @@
 {% block content %}
 {% include "books/_tabs.html" %}
 {% set here = request.full_path %}
-<div class="pagehead">{{ head('wallet', '--c-accounts', 'Bank statements & POS settlement', 'Upload the statement. Each line is matched to digital collections, party and vendor payments — what is left needs a look.') }}
+<div class="pagehead">{{ head('wallet', '--c-accounts', 'Bank & digital receipts', 'Upload the bank statement. PhonePe, Paytm and other settlements are tied to the day they were collected — by themselves.') }}
 {% if accounts %}<form method="get" class="formrow"><div><label>Account</label><select name="account" onchange="this.form.submit()">{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if a.id == acc }}>{{ a.name }}{% if a.acc_last4 %} ••{{ a.acc_last4 }}{% endif %}</option>{% endfor %}</select></div></form>{% endif %}</div>
 {% if not accounts %}<section class="section"><div class="body"><p>Add the bank account your money goes into.</p>
-<form method="post" action="{{ url_for('bank.save_account') }}" class="formrow">{{ hidden() }}<div><label>Name</label><input name="name" placeholder="SBI current account" required></div><div><label>Last 4 digits</label><input name="acc_last4" inputmode="numeric"></div><div style="flex:0"><button class="btn">Add account</button></div></form></div></section>
+<form method="post" action="{{ url_for('bank.save_account') }}" class="formrow">{{ hidden() }}<div><label>Name</label><input name="name" placeholder="Axis current account" required></div><div><label>Last 4 digits</label><input name="acc_last4" inputmode="numeric"></div><div style="flex:0"><button class="btn">Add account</button></div></form></div></section>
 {% else %}
-<div class="stats"><div><b>{{ stats.n }}</b><span>Lines {{ start|d }} – {{ end|d }}</span></div>
+
+<section class="section" style="--sc:var(--c-accounts)"><header><h2>Upload statement</h2></header><div class="body">
+<form method="post" action="{{ url_for('bank.upload') }}" enctype="multipart/form-data">{{ hidden() }}<input type="hidden" name="account_id" value="{{ acc }}">
+<div class="formrow"><div><label>Statement (Excel .xlsx or CSV, as downloaded from net banking)</label><input type="file" name="file" accept=".xlsx,.csv,.xlsm,.XLSX,.CSV" required></div><div style="flex:0"><button class="btn">Upload &amp; reconcile</button></div></div>
+<p class="hint">Any dates; lines already uploaded are skipped.{% if uploads %} Last: {% for u in uploads[:3] %}{{ u.file_name }} ({{ u.rows }} new{% if u.date_from %}, {{ u.date_from|d }}–{{ u.date_to|d }}{% endif %}){{ '; ' if not loop.last }}{% endfor %}{% endif %}</p></form></div></section>
+
+{# ---------------- digital receipts reconcile ---------------- #}
+<section class="section" style="--sc:var(--c-accounts)" id="rec"><header><h2>Digital receipts reconcile</h2></header>
+<div class="body">
+<form method="get" action="#rec"><input type="hidden" name="account" value="{{ acc }}"><input type="hidden" name="show" value="{{ show }}">
+<div class="formrow"><div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div>
+<div style="flex:0"><button class="btn secondary">Show</button></div></div>
+<p style="margin:10px 0 0"><b>Show:</b></p><div class="btnrow" style="margin-top:6px">
+{% for m in modes if m.settle_to != 'none' %}<label class="chip {{ 'info' if (not sel or m.id in sel) }}" style="cursor:pointer;padding:6px 12px;font-size:.86rem"><input type="checkbox" name="m" value="{{ m.id }}" {{ 'checked' if m.id in sel }} onchange="this.form.submit()"> {{ m.name }}{% if m.settle_to == 'oil' %} (HPCL a/c){% endif %}</label>{% endfor %}
+{% if sel %}<a class="btn small secondary" href="?account={{ acc }}&start={{ start.isoformat() }}&end={{ end.isoformat() }}#rec">All</a>{% endif %}</div></form>
+</div>
+<div class="hubgrid" style="padding:0 18px">{% for mid, s in settle.summary.items() %}{% set m = s.mode %}
+<div class="hubcard" style="--mc:{{ 'var(--go)' if s.bad == 0 else 'var(--stop)' }}"><h3>{{ m.name }}</h3>
+{% if m.settle_to == 'oil' %}<span class="big">{{ s.collected|inr }}</span><small>collected · adjusted in the HPCL account, not in this bank</small>
+{% else %}<span class="big">{{ s.settled|inr }}</span><small>in bank of {{ s.collected|inr }} collected</small>
+<small>{{ s.ok }} day(s) settled{% if s.bad %} · <b class="neg">{{ s.bad }} to check</b>{% endif %}{% if s.wait %} · {{ s.wait }} waiting{% endif %}</small>
+{% if s.diff|abs >= 1 %}<small>Difference <b class="{{ 'neg' if s.diff > 0 else 'pos' }}">{{ s.diff|inr }}</b>{% if m.fee_pct %} (charges up to {{ m.fee_pct }}% allowed){% endif %}</small>{% endif %}{% endif %}</div>
+{% endfor %}</div>
+<div class="body flush tablewrap"><table><thead><tr><th>Day</th>{% for m in settle.modes %}<th class="num">{{ m.name }}<br><small style="font-weight:500">ours · bank</small></th>{% endfor %}</tr></thead><tbody>
+{% for r in settle.rows %}<tr><td><b>{{ r.d|d }}</b></td>
+{% for m in settle.modes %}{% set c = r.cells.get(m.id) %}<td class="num">{% if c %}
+<div>{{ c.want|inr }}</div>
+{% if c.status == 'oil' %}<span class="chip">HPCL a/c</span>
+{% else %}<div class="{{ 'pos' if c.status == 'ok' else ('neg' if c.status in ('short','over','missing') else '') }}">{{ c.have|inr if c.have else '—' }}</div>
+<span class="chip {{ {'ok':'go','short':'stop','over':'warn','missing':'stop','wait':'warn'}[c.status] }}">{{ {'ok':'✓ settled','short':'short ' ~ (c.diff|inr),'over':'extra ' ~ ((-c.diff)|inr),'missing':'not in bank','wait':'waiting'}[c.status] }}</span>
+{% if c.on %}<br><small>on {% for o in c.on %}{{ o.strftime('%d %b') }}{{ ', ' if not loop.last }}{% endfor %}</small>{% endif %}{% endif %}
+{% endif %}</td>{% endfor %}</tr>
+{% else %}<tr><td colspan="{{ settle.modes|length + 1 }}" class="empty">No digital collections in these dates.</td></tr>{% endfor %}</tbody></table></div>
+{% set ex = [] %}{% for mid, ls in extra.items() %}{% for l in ls %}{% set _ = ex.append(l) %}{% endfor %}{% endfor %}
+{% if ex %}<div class="body"><p><b>In the bank but not tied to any day ({{ ex|length }})</b> — usually a day whose digital amount was not entered in Daily Closing, or entered differently.</p>
+<div class="tablewrap"><table><tbody>{% for l in ex|sort(attribute='txn_date') %}<tr><td>{{ l.txn_date|d }}</td><td>{{ mname[l.mode_id] }}</td><td><small>{{ l.narration }}</small></td><td class="num pos">{{ l.credit|inr }}</td>
+<td><details class="inline-edit"><summary class="btn small secondary">Tie to day</summary><form method="post" action="{{ url_for('bank.mark', lid=l.id) }}" class="fields" style="margin-top:8px;min-width:240px">{{ csrf() }}<input type="hidden" name="_back" value="{{ here }}"><input type="hidden" name="kind" value="collection"><input type="hidden" name="mode_id" value="{{ l.mode_id }}">
+<div><label>Day</label><input type="date" name="col_date" value="{{ l.txn_date.isoformat() }}"></div><div><label>and day (optional)</label><input type="date" name="col_date"></div><div><button class="btn small">Save</button></div></form></details></td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+<details class="add"><summary>Settings: how each mode reaches the bank</summary><div class="body"><form method="post" action="{{ url_for('bank.modes') }}">{{ hidden(here) }}
+<div class="tablewrap"><table><thead><tr><th>Mode</th><th>Money goes to</th><th>Words in the bank narration</th><th>Usually after (days)</th><th>Charges up to %</th></tr></thead><tbody>
+{% for m in modes %}<tr><td><b>{{ m.name }}</b></td><td><select name="to_{{ m.id }}">{% for k, v in SETTLE_TO.items() %}<option value="{{ k }}" {{ 'selected' if k == m.settle_to }}>{{ v }}</option>{% endfor %}</select></td>
+<td><input name="words_{{ m.id }}" value="{{ m.match_words }}" placeholder="{{ words[m.id] or 'e.g. PHONEPE' }}"></td><td><input name="days_{{ m.id }}" value="{{ m.settle_days }}" inputmode="numeric" style="max-width:80px"></td>
+<td><input name="fee_{{ m.id }}" value="{{ m.fee_pct }}" inputmode="decimal" style="max-width:80px"></td></tr>{% endfor %}</tbody></table></div>
+<p class="hint">Words: separated by commas, as printed in the statement (e.g. PHONEPE, PAYTM PAYMENTS). A credit is tied to a day only when it carries one of these words.
+Same-day settlements are tried first, then after the usual days, then up to 4 days more; a day paid in 2–3 credits, or 2–3 days paid in one credit, are found too.
+UPI apps take no charges (0%); card machines usually 0.5–2%. HP Pay and HPCL OTP money is usually adjusted in your HPCL account — choose that so they are not shown as missing.</p>
+<p class="btnrow"><button class="btn small">Save</button></p></form></div></details></section>
+
+<div class="stats"><div><b>{{ stats.n }}</b><span>Statement lines {{ start|d }} – {{ end|d }}</span></div>
 <div><b class="{{ 'neg' if stats.open else 'pos' }}">{{ stats.open }}</b><span>Not matched yet</span></div>
 <div><b>{{ stats.open_cr|inr }}</b><span>Unmatched money in</span></div><div><b>{{ stats.open_dr|inr }}</b><span>Unmatched money out</span></div></div>
 
-<div class="split">
-<section class="section" style="--sc:var(--c-accounts)"><header><h2>Upload statement</h2></header><div class="body">
-<form method="post" action="{{ url_for('bank.upload') }}" enctype="multipart/form-data">{{ hidden() }}<input type="hidden" name="account_id" value="{{ acc }}">
-<div class="formrow"><div><label>Statement (Excel .xlsx or CSV)</label><input type="file" name="file" accept=".xlsx,.csv,.xlsm" required></div><div style="flex:0"><button class="btn">Upload &amp; match</button></div></div>
-<p class="hint">Download it from net banking for any dates. Lines already uploaded are skipped, so overlapping dates are fine.</p></form>
-{% if uploads %}<p class="hint" style="margin-top:10px">Recent: {% for u in uploads %}{{ u.file_name }} ({{ u.rows }} new{% if u.date_from %}, {{ u.date_from|d }}–{{ u.date_to|d }}{% endif %}){{ '; ' if not loop.last }}{% endfor %}</p>{% endif %}
-</div></section>
-<section class="section" style="--sc:var(--c-accounts)"><header><h2>POS / UPI settlement</h2></header><div class="body">
-<dl class="kv"><dt>Collected at the pump</dt><dd>{{ settle.tot.collected|inr }}</dd><dt>Reached the bank</dt><dd class="pos">{{ settle.tot.settled|inr }}</dd>
-<dt>Charges (MDR) kept back</dt><dd>{{ settle.tot.charges|inr }}</dd><dt>Not seen in the bank yet</dt><dd class="{{ 'neg' if settle.tot.pending else '' }}">{{ settle.tot.pending|inr }}</dd></dl>
-<p class="hint">For {{ start|d }} – {{ end|d }}. Upload statements covering a few days after, so late settlements are found.</p></div></section></div>
-
-<section class="section" style="--sc:var(--c-accounts)"><header><h2>Statement lines</h2>
-<form class="formrow noprint" method="get"><input type="hidden" name="account" value="{{ acc }}"><div><label>From</label><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><label>To</label><input type="date" name="end" value="{{ end.isoformat() }}"></div>
-<div><label>Show</label><select name="show"><option value="open">Not matched</option><option value="all" {{ 'selected' if show == 'all' }}>All</option></select></div><div style="flex:0"><button class="btn secondary">Show</button></div></form>
-<form method="post" action="{{ url_for('bank.rematch') }}">{{ csrf() }}<input type="hidden" name="_back" value="{{ here }}"><input type="hidden" name="account_id" value="{{ acc }}"><input type="hidden" name="start" value="{{ start.isoformat() }}"><input type="hidden" name="end" value="{{ end.isoformat() }}"><button class="btn small secondary">Match again</button></form></header>
+<section class="section" style="--sc:var(--c-accounts)" id="lines"><header><h2>Statement lines</h2>
+<form class="formrow noprint" method="get" action="#lines"><input type="hidden" name="account" value="{{ acc }}"><input type="hidden" name="start" value="{{ start.isoformat() }}"><input type="hidden" name="end" value="{{ end.isoformat() }}">
+<div><label>Show</label><select name="show" onchange="this.form.submit()"><option value="open">Not matched</option><option value="all" {{ 'selected' if show == 'all' }}>All lines</option>
+{% for m in modes if m.settle_to == 'bank' %}<option value="m{{ m.id }}" {{ 'selected' if show == 'm' ~ m.id }}>Only {{ m.name }} credits</option>{% endfor %}</select></div></form>
+<form method="post" action="{{ url_for('bank.rematch') }}" class="btnrow">{{ csrf() }}<input type="hidden" name="_back" value="{{ here }}"><input type="hidden" name="account_id" value="{{ acc }}"><input type="hidden" name="start" value="{{ start.isoformat() }}"><input type="hidden" name="end" value="{{ end.isoformat() }}">
+<button class="btn small secondary">Match again</button><button class="btn small secondary" name="fresh" value="1" data-confirm="Undo every automatic match in these dates and match again from scratch? Your own marks stay.">Redo automatic matches</button></form></header>
 <div class="body flush tablewrap"><table><thead><tr><th>Date</th><th>Narration</th><th class="num">Out</th><th class="num">In</th><th>Matched to</th></tr></thead><tbody>
-{% for l in lines %}<tr><td>{{ l.txn_date|d }}</td><td><small>{{ l.narration }}{% if l.reference %} · {{ l.reference }}{% endif %}</small></td>
+{% for l in lines %}<tr><td>{{ l.txn_date|d }}</td><td><small>{{ l.narration }}{% if l.reference %} · {{ l.reference }}{% endif %}</small>{% if l.mode_id %} <span class="chip info">{{ mname[l.mode_id] }}</span>{% endif %}</td>
 <td class="num">{{ l.debit|inr if l.debit else '' }}</td><td class="num pos">{{ l.credit|inr if l.credit else '' }}</td>
 <td>{% if l.match_kind %}<span class="chip go">{{ KINDS[l.match_kind] }}</span><br><small>{{ l.match_note }}{% if l.matched_by == 'auto' %} · auto{% endif %}</small>
 <form method="post" action="{{ url_for('bank.mark', lid=l.id) }}" style="display:inline">{{ csrf() }}<input type="hidden" name="_back" value="{{ here }}"><input type="hidden" name="kind" value="clear"><button class="linkbtn" style="font-size:.8rem">undo</button></form>
 {% else %}<details class="inline-edit"><summary class="btn small secondary">Mark</summary><form method="post" action="{{ url_for('bank.mark', lid=l.id) }}" class="fields" style="margin-top:8px;min-width:260px">{{ csrf() }}<input type="hidden" name="_back" value="{{ here }}">
 <div class="wide"><label>This is</label><select name="kind">{% for k, v in KINDS.items() %}{% if (l.credit and k != 'vendor_payment') or (l.debit and k not in ('collection','party_payment','cash_deposit')) %}<option value="{{ k }}">{{ v }}</option>{% endif %}{% endfor %}</select></div>
-{% if l.credit %}<div><label>Collection of date</label><input type="date" name="col_date" value="{{ (l.txn_date)|string }}"></div><div><label>Mode</label><select name="mode_id">{% for m in modes %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select></div>{% endif %}
+{% if l.credit %}<div><label>Collection of day</label><input type="date" name="col_date" value="{{ l.txn_date.isoformat() }}"></div><div><label>Mode</label><select name="mode_id">{% for m in modes %}<option value="{{ m.id }}" {{ 'selected' if m.id == l.mode_id }}>{{ m.name }}</option>{% endfor %}</select></div>{% endif %}
 <div class="wide"><label>Note</label><input name="note"></div><div><button class="btn small">Save</button></div></form></details>{% endif %}</td></tr>
-{% else %}<tr><td colspan="5" class="empty">{{ 'Everything is matched.' if show == 'open' else 'No lines in these dates.' }}</td></tr>{% endfor %}</tbody></table></div></section>
-
-<section class="section"><header><h2>Settlement by day</h2></header><div class="body flush tablewrap"><table><thead><tr><th>Day</th><th>Mode</th><th class="num">Collected</th><th class="num">In bank</th><th>On</th><th class="num">Charges</th><th>Status</th></tr></thead><tbody>
-{% for r in settle.rows %}<tr><td>{{ r.business_date|d }}</td><td>{{ r.name }}</td><td class="num">{{ r.amount|inr }}</td><td class="num">{{ r.settled|inr if r.settled else '' }}</td><td>{{ r.on|d if r.on else '' }}</td>
-<td class="num">{{ r.charges|inr if r.charges else '' }}{% if r.charges and r.amount %}<br><small>{{ (r.charges / r.amount * 100)|round(2) }}%</small>{% endif %}</td>
-<td>{% if r.settled %}<span class="chip go">settled</span>{% elif (today - r.business_date).days > 3 %}<span class="chip stop">missing</span>{% else %}<span class="chip warn">waiting</span>{% endif %}</td></tr>
-{% else %}<tr><td colspan="7" class="empty">No digital collections in these dates.</td></tr>{% endfor %}</tbody></table></div>
-<details class="add"><summary>How each mode reaches the bank</summary><div class="body"><form method="post" action="{{ url_for('bank.modes') }}">{{ hidden(here) }}
-<div class="tablewrap"><table><thead><tr><th>Mode</th><th>Settles after (days)</th><th>Words in the bank narration</th></tr></thead><tbody>
-{% for m in modes %}<tr><td>{{ m.name }}</td><td><input name="days_{{ m.id }}" value="{{ m.settle_days }}" inputmode="numeric" style="max-width:90px"></td><td><input name="words_{{ m.id }}" value="{{ m.match_words }}" placeholder="{{ words[m.id] or 'e.g. PHONEPE' }}"></td></tr>{% endfor %}</tbody></table></div>
-<p class="hint">Words are separated by commas. A credit is matched to a mode only if one of its words is in the narration (leave empty to match on amount and date alone).</p><p><button class="btn small">Save</button></p></form></div></details></section>
+{% else %}<tr><td colspan="5" class="empty">{{ 'Everything is matched.' if show == 'open' else 'No lines.' }}</td></tr>{% endfor %}</tbody></table></div></section>
 
 <section class="section"><details class="add" style="border-top:0"><summary>Bank accounts</summary><div class="body">
 {% for a in accounts %}<form method="post" action="{{ url_for('bank.save_account') }}" class="formrow" style="margin-bottom:8px">{{ hidden() }}<input type="hidden" name="id" value="{{ a.id }}"><div><label>Name</label><input name="name" value="{{ a.name }}"></div><div><label>Last 4</label><input name="acc_last4" value="{{ a.acc_last4 }}"></div><div><label>Status</label><select name="active"><option value="1">Active</option><option value="0" {{ 'selected' if not a.active }}>Hidden</option></select></div><div style="flex:0"><button class="btn small">Save</button></div></form>{% endfor %}
