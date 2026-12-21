@@ -2,17 +2,37 @@
 {% block content %}
 {% include "books/_tabs.html" %}
 {% set here = request.full_path %}
-<div class="pagehead">{{ head('wallet', '--c-accounts', 'Bank & digital receipts', 'Upload the bank statement. PhonePe, Paytm and other settlements are tied to the day they were collected — by themselves.') }}
+<div class="pagehead">{{ head('wallet', '--c-accounts', 'Bank check', 'Upload the bank statement — it tells you if every PhonePe / Paytm day reached the bank.') }}
 {% if accounts %}<form method="get" class="formrow"><div><label>Account</label><select name="account" onchange="this.form.submit()">{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if a.id == acc }}>{{ a.name }}{% if a.acc_last4 %} ••{{ a.acc_last4 }}{% endif %}</option>{% endfor %}</select></div></form>{% endif %}</div>
 {% if not accounts %}<section class="section"><div class="body"><p>Add the bank account your money goes into.</p>
 <form method="post" action="{{ url_for('bank.save_account') }}" class="formrow">{{ hidden() }}<div><label>Name</label><input name="name" placeholder="Axis current account" required></div><div><label>Last 4 digits</label><input name="acc_last4" inputmode="numeric"></div><div style="flex:0"><button class="btn">Add account</button></div></form></div></section>
 {% else %}
 
-<section class="section" style="--sc:var(--c-accounts)"><header><h2>Upload statement</h2></header><div class="body">
+{% set V = verdict %}
+<section class="section" style="--sc:var(--c-accounts)"><div class="body">
 <form method="post" action="{{ url_for('bank.upload') }}" enctype="multipart/form-data">{{ hidden() }}<input type="hidden" name="account_id" value="{{ acc }}">
-<div class="formrow"><div><label>Statement (Excel .xlsx or CSV, as downloaded from net banking)</label><input type="file" name="file" accept=".xlsx,.csv,.xlsm,.XLSX,.CSV" required></div><div style="flex:0"><button class="btn">Upload &amp; reconcile</button></div></div>
-<p class="hint">Any dates; lines already uploaded are skipped.{% if uploads %} Last: {% for u in uploads[:3] %}{{ u.file_name }} ({{ u.rows }} new{% if u.date_from %}, {{ u.date_from|d }}–{{ u.date_to|d }}{% endif %}){{ '; ' if not loop.last }}{% endfor %}{% endif %}</p></form></div></section>
+<p style="margin:0 0 8px;font-weight:600">1. Upload the bank statement (Excel / CSV from net banking)</p>
+<div class="formrow"><div><input type="file" name="file" accept=".xlsx,.csv,.xlsm,.XLSX,.CSV" required></div><div style="flex:0"><button class="btn">Upload &amp; check</button></div></div></form>
+<p style="margin:16px 0 6px;font-weight:600">2. Result for {{ start|d }} – {{ end|d }}</p>
+<form method="get" class="formrow noprint" style="margin-bottom:12px"><input type="hidden" name="account" value="{{ acc }}"><div><input type="date" name="start" value="{{ start.isoformat() }}"></div><div><input type="date" name="end" value="{{ end.isoformat() }}"></div><div style="flex:0"><button class="btn small secondary">Change dates</button></div></form>
+{% if not V.modes %}<div class="notice">No PhonePe / Paytm amounts in Daily Closing for these dates.</div>
+{% elif not V.probs %}<div style="padding:22px;border-radius:16px;background:var(--go-bg);color:var(--go);text-align:center">
+<div style="font:700 2rem var(--cond)">✓ All OK</div><div>{{ V.ok }} day-amount(s) of {% for m in V.modes %}{{ m.name }}{{ ', ' if not loop.last }}{% endfor %} match the bank{% if V.wait %} · {{ V.wait }} still waiting{% endif %}.</div></div>
+{% else %}<div style="padding:18px 22px;border-radius:16px;background:var(--stop-bg);color:var(--stop)">
+<div style="font:700 1.8rem var(--cond)">✗ {{ V.probs|length }} to check</div><div>{{ V.ok }} matched · {{ V.probs|length }} not matching{% if V.wait %} · {{ V.wait }} waiting{% endif %}</div></div>
+<div style="margin-top:12px;display:grid;gap:10px">
+{% for p in V.probs %}<div style="display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:14px">
+<div style="flex:0 0 auto"><b>{{ p.d|d }}</b> <span class="chip">{{ p.mode.name }}</span></div>
+<div style="flex:1 1 260px">{{ p.text }}<br><small class="hint">{{ p.hint }}</small></div>
+<div class="btnrow" style="flex:0 0 auto">{% if p.kind == 'pair' %}<form method="post" action="{{ url_for('bank.mark', lid=p.line.id) }}" style="display:inline">{{ csrf() }}<input type="hidden" name="_back" value="{{ here }}"><input type="hidden" name="kind" value="collection"><input type="hidden" name="mode_id" value="{{ p.mode.id }}"><input type="hidden" name="col_date" value="{{ p.d.isoformat() }}"><button class="btn small">Tie them</button></form>
+<a class="btn small secondary" href="/day/{{ p.d.isoformat() }}">Daily Closing</a>
+{% elif p.kind == 'loose' %}<details class="inline-edit"><summary class="btn small">Tie to day</summary><form method="post" action="{{ url_for('bank.mark', lid=p.line.id) }}" class="fields" style="margin-top:6px;min-width:200px">{{ csrf() }}<input type="hidden" name="_back" value="{{ here }}"><input type="hidden" name="kind" value="collection"><input type="hidden" name="mode_id" value="{{ p.mode.id }}">
+<div><label>Website day</label><input type="date" name="col_date" value="{{ (p.d - timedelta1).isoformat() }}"></div><div><button class="btn small">Save</button></div></form></details>
+{% else %}<a class="btn small secondary" href="/day/{{ p.d.isoformat() }}">Open Daily Closing</a>{% endif %}</div></div>{% endfor %}
+</div>{% endif %}
+</div></section>
 
+<details class="section" style="--sc:var(--c-accounts);padding:0"><summary style="padding:16px 20px;font-weight:700;cursor:pointer">Details: day-by-day table, statement lines, settings</summary>
 {# ---------------- simple: website vs bank, side by side ---------------- #}
 <section class="section" style="--sc:var(--c-accounts)" id="rec"><header><h2>Website vs Bank</h2>
 <form method="get" action="#rec" class="formrow noprint"><input type="hidden" name="account" value="{{ acc }}"><input type="hidden" name="mode" value="{{ tab }}">
@@ -73,5 +93,6 @@ UPI apps take no charges (0%); card machines usually 0.5–2%. HP Pay and HPCL O
 <section class="section"><details class="add" style="border-top:0"><summary>Bank accounts</summary><div class="body">
 {% for a in accounts %}<form method="post" action="{{ url_for('bank.save_account') }}" class="formrow" style="margin-bottom:8px">{{ hidden() }}<input type="hidden" name="id" value="{{ a.id }}"><div><label>Name</label><input name="name" value="{{ a.name }}"></div><div><label>Last 4</label><input name="acc_last4" value="{{ a.acc_last4 }}"></div><div><label>Status</label><select name="active"><option value="1">Active</option><option value="0" {{ 'selected' if not a.active }}>Hidden</option></select></div><div style="flex:0"><button class="btn small">Save</button></div></form>{% endfor %}
 <form method="post" action="{{ url_for('bank.save_account') }}" class="formrow">{{ hidden() }}<div><label>New account</label><input name="name" required></div><div><label>Last 4</label><input name="acc_last4"></div><div style="flex:0"><button class="btn small">Add</button></div></form></div></details></section>
+</details>
 {% endif %}
 {% endblock %}

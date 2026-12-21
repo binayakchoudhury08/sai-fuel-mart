@@ -448,6 +448,52 @@ def side_by_side(cur, mode, start, end, account_id=None):
     return {"rows": rows, "loose": loose, "tot": tot}
 
 
+def check_all(cur, modes, start, end, account_id):
+    """The one-glance answer: is every digital day in the bank? Problems in plain words, oldest first."""
+    probs, ok, wait, days = [], 0, 0, set()
+    for m in modes:
+        r = side_by_side(cur, m, start, end, account_id)
+        for row in r["rows"]:
+            days.add(row["d"])
+            on = ", ".join(f"{x['txn_date']:%d %b}" for x in row["bank"])
+            if row["st"] == "ok":
+                ok += 1
+            elif row["st"] == "wait":
+                wait += 1
+            elif row["st"] == "diff":
+                less = row["diff"] < 0
+                probs.append({"d": row["d"], "mode": m, "kind": "diff", "web": row["web"], "bank": row["got"],
+                              "text": f"Website {inr(row['web'])}, bank {inr(row['got'])} (on {on}) — {inr(abs(row['diff']))} "
+                                      f"{'less' if less else 'more'} in the bank.",
+                              "hint": f"Check the {m['name']} amount typed in Daily Closing for this day."})
+            elif row["st"] == "missing":
+                probs.append({"d": row["d"], "mode": m, "kind": "missing", "web": row["web"],
+                              "text": f"Website {inr(row['web'])} — not found in the bank.",
+                              "hint": "Not settled yet, or settled in a credit that does not match. See “Only in bank” below."})
+        for ln in r["loose"]:
+            probs.append({"d": ln["txn_date"], "mode": m, "kind": "loose", "line": ln, "bank": Decimal(ln["credit"]),
+                          "text": f"Bank credit {inr(ln['credit'])} on {ln['txn_date']:%d %b} matches no day on the website.",
+                          "hint": "Tie it to the day it was collected."})
+    # pair a day "not in bank" with a near-same bank credit a few days later: most likely the same money, typed differently
+    for p in [x for x in probs if x["kind"] == "missing"]:
+        sd = int(p["mode"]["settle_days"] or 1)
+        near = [q for q in probs if q["kind"] == "loose" and q["mode"]["id"] == p["mode"]["id"] and not q.get("paired")
+                and 0 <= (q["d"] - p["d"]).days <= sd + 4 and abs(q["bank"] - p["web"]) <= p["web"] * Decimal("0.05")]
+        if near:
+            near.sort(key=lambda q: (abs(q["bank"] - p["web"]), (q["d"] - p["d"]).days))
+            q = near[0]
+            q["paired"] = True
+            diff = q["bank"] - p["web"]
+            p.update(kind="pair", line=q["line"], bank=q["bank"],
+                     text=f"Website {inr(p['web'])}, bank {inr(q['bank'])} on {q['d']:%d %b} — {inr(abs(diff))} "
+                          f"{'less' if diff < 0 else 'more'} in the bank.",
+                     hint="Looks like the same settlement with a different amount. Tie them, then correct the amount in "
+                          "Daily Closing if the bank is right.")
+    probs = [p for p in probs if not p.get("paired")]
+    probs.sort(key=lambda p: (p["d"], p["mode"]["name"]))
+    return {"probs": probs, "ok": ok, "wait": wait, "days": len(days), "modes": modes}
+
+
 # ------------------------------------------------------------------ pages
 def _mode_filter(modes):
     raw = request.args.getlist("m")
@@ -498,6 +544,7 @@ def index():
                                                      tabs[0]["id"] if tabs else 0)
         cur_mode = next((m for m in tabs if m["id"] == tab), None)
         sbs = side_by_side(cur, cur_mode, start, end, acc) if cur_mode else None
+        verdict = check_all(cur, [m for m in tabs if m["settle_to"] == "bank" and busy.get(m["id"])], start, end, acc)
     extra = {}
     for ln in all_lines:
         if ln["mode_id"] and not ln["match_kind"] and (not sel or ln["mode_id"] in sel):
@@ -505,7 +552,8 @@ def index():
     return render_template("books/bank.html", accounts=accounts, acc=acc, lines=lines, stats=stats, uploads=uploads,
                            start=start, end=end, show=show, KINDS=MATCH_KINDS, modes=modes, settle=settle, sel=sel or set(),
                            extra=extra, SETTLE_TO=SETTLE_TO, words={m["id"]: ", ".join(_words(m)).upper() for m in modes},
-                           mname={m["id"]: m["name"] for m in modes}, timedelta1=timedelta(days=1), tabs=tabs, tab=tab, cur_mode=cur_mode, sbs=sbs, busy=busy)
+                           mname={m["id"]: m["name"] for m in modes}, timedelta1=timedelta(days=1), tabs=tabs, tab=tab, cur_mode=cur_mode, sbs=sbs, busy=busy,
+                           verdict=verdict)
 
 
 @bp.route("/bank/account", methods=["POST"])
