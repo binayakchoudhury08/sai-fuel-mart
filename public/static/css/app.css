@@ -983,3 +983,4 @@ body.dark .topbar{background:#0D1730;box-shadow:0 1px 0 #1F2B47}
 @media (max-width:640px){.lines-ed thead{display:none}.lines-ed tr{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
   .lines-ed td{padding:0}.lines-ed td.wide2{grid-column:1/-1}
   .lines-ed td[data-l]::before{content:attr(data-l);display:block;font-size:.74rem;color:var(--muted);margin-bottom:2px}}
+.sbs td,.sbs th{white-space:nowrap}

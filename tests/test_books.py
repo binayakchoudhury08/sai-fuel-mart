@@ -341,14 +341,17 @@ check(link.get((D3, modes["PhonePe"])) == Decimal("90000.00"), "a day paid in tw
 check(link.get((D4, modes["Paytm"])) == Decimal("10000.00") and link.get((D5, modes["Paytm"])) == Decimal("15000.00"),
       "two Paytm days paid in one credit settled")
 check((D6, modes["PhonePe"]) not in link, "a day typed wrong is not tied by itself")
-r = o.get(f"/bank?account={ax}&start={D1.isoformat()}&end={T.isoformat()}")
-check(has(r, "not tied to any day") and has(r, "HPCL a/c"), "untied credit listed; HP Pay shown as HPCL account")
-r = o.get(f"/bank?account={ax}&start={D1.isoformat()}&end={T.isoformat()}&m={modes['Paytm']}")
-check(has(r, "Paytm") and not has(r, ">PhonePe<br>"), "show only the chosen modes")
+r = o.get(f"/bank?account={ax}&mode={modes['PhonePe']}&start={D1.isoformat()}&end={T.isoformat()}")
+check(has(r, "Website vs Bank") and has(r, "Only in bank") and has(r, "Not in bank") and has(r, "✓ Matched"),
+      "side by side: matched, only in bank, not in bank")
+r = o.get(f"/bank?account={ax}&mode={modes['HP Pay']}&start={D1.isoformat()}&end={T.isoformat()}")
+check(has(r, "adjusted in the HPCL account"), "HP Pay tab says it is in the HPCL account")
+r = o.get(f"/bank?account={ax}&mode={modes['Paytm']}&start={D1.isoformat()}&end={T.isoformat()}")
+check(has(r, "(of ₹25,000.00)"), "Paytm: one bank credit shared by two website days")
 lid6 = one("SELECT id FROM pump.bank_lines WHERE credit=69500")
 o.post(f"/bank/line/{lid6}", {"kind": "collection", "mode_id": modes["PhonePe"], "col_date": D6.isoformat()})
-r = o.get(f"/bank?account={ax}&start={D1.isoformat()}&end={T.isoformat()}")
-check(has(r, "short ₹500.00"), "tied by hand: short ₹500 shown")
+r = o.get(f"/bank?account={ax}&mode={modes['PhonePe']}&start={D1.isoformat()}&end={T.isoformat()}")
+check(has(r, "Amount differs") and has(r, "-₹500.00") or has(r, "−₹500.00"), "tied by hand: ₹500 difference shown")
 o.post("/bank/rematch", {"account_id": ax, "start": D1.isoformat(), "end": T.isoformat(), "fresh": "1"})
 check(one("SELECT COUNT(*) FROM pump.bank_lines WHERE account_id=%s AND match_kind='collection'", (ax,)) == 6,
       "redo automatic matches keeps hand marks and re-finds the rest")

@@ -398,6 +398,56 @@ def today_():
     return today()
 
 
+def side_by_side(cur, mode, start, end, account_id=None):
+    """Website (Daily Closing) on the left, bank statement on the right, one row per day, for one mode."""
+    cur.execute("""SELECT business_date, amount FROM day_collections WHERE mode_id=%s AND amount > 0
+                   AND business_date BETWEEN %s AND %s""", (mode["id"], start, end))
+    web = {r["business_date"]: Decimal(r["amount"]) for r in cur.fetchall()}
+    cur.execute("""SELECT k.business_date, l.id, l.txn_date, l.credit, k.amount FROM bank_col_links k
+                   JOIN bank_lines l ON l.id=k.line_id WHERE k.mode_id=%s AND k.business_date BETWEEN %s AND %s
+                   ORDER BY l.txn_date, l.id""", (mode["id"], start, end))
+    bank = {}
+    for r in cur.fetchall():
+        bank.setdefault(r["business_date"], []).append(r)
+    rows = []
+    t = today_()
+    for d in sorted(set(web) | set(bank), reverse=True):
+        w = web.get(d, ZERO)
+        b = bank.get(d, [])
+        got = sum((Decimal(x["amount"]) for x in b), ZERO)
+        if mode["settle_to"] == "oil":
+            st = "oil"
+        elif b and _fits(w, got, mode):
+            st = "ok"
+        elif b:
+            st = "diff"
+        elif (t - d).days <= int(mode["settle_days"] or 1) + 1:
+            st = "wait"
+        else:
+            st = "missing"
+        rows.append({"d": d, "web": w, "bank": b, "got": got, "diff": got - w, "st": st})
+    # bank credits of this mode tied to no day
+    cur.execute("SELECT * FROM collection_modes WHERE active AND settle_to='bank'")
+    allm = cur.fetchall()
+    q = "SELECT * FROM bank_lines WHERE match_kind IS NULL AND credit > 0 AND txn_date BETWEEN %s AND %s"
+    args = [start, end + timedelta(days=int(mode["settle_days"] or 1) + 4)]
+    if account_id:
+        q += " AND account_id=%s"
+        args.append(account_id)
+    cur.execute(q + " ORDER BY txn_date DESC", args)
+    loose = []
+    for ln in cur.fetchall():
+        mm = mode_of(ln["narration"] + " " + ln["reference"], allm)
+        if mm and mm["id"] == mode["id"]:
+            loose.append(ln)
+    tot = {"web": sum((r["web"] for r in rows), ZERO), "bank": sum((r["got"] for r in rows), ZERO)
+           + sum((Decimal(x["credit"]) for x in loose), ZERO)}
+    tot["diff"] = tot["bank"] - tot["web"]
+    tot["ok"] = sum(1 for r in rows if r["st"] == "ok")
+    tot["bad"] = sum(1 for r in rows if r["st"] in ("diff", "missing")) + len(loose)
+    return {"rows": rows, "loose": loose, "tot": tot}
+
+
 # ------------------------------------------------------------------ pages
 def _mode_filter(modes):
     raw = request.args.getlist("m")
@@ -440,6 +490,14 @@ def index():
         cur.execute("SELECT * FROM bank_uploads WHERE account_id=%s ORDER BY id DESC LIMIT 6", (acc,))
         uploads = cur.fetchall()
         settle = settlement(cur, start, end, sel)
+        tabs = [m for m in modes if m["settle_to"] != "none"]
+        cur.execute("""SELECT mode_id, COUNT(*) AS n FROM day_collections WHERE amount > 0 AND business_date BETWEEN %s AND %s
+                       GROUP BY 1""", (start, end))
+        busy = {r["mode_id"]: r["n"] for r in cur.fetchall()}
+        tab = int_arg("mode", request.args) or next((m["id"] for m in tabs if busy.get(m["id"]) and m["settle_to"] == "bank"),
+                                                     tabs[0]["id"] if tabs else 0)
+        cur_mode = next((m for m in tabs if m["id"] == tab), None)
+        sbs = side_by_side(cur, cur_mode, start, end, acc) if cur_mode else None
     extra = {}
     for ln in all_lines:
         if ln["mode_id"] and not ln["match_kind"] and (not sel or ln["mode_id"] in sel):
@@ -447,7 +505,7 @@ def index():
     return render_template("books/bank.html", accounts=accounts, acc=acc, lines=lines, stats=stats, uploads=uploads,
                            start=start, end=end, show=show, KINDS=MATCH_KINDS, modes=modes, settle=settle, sel=sel or set(),
                            extra=extra, SETTLE_TO=SETTLE_TO, words={m["id"]: ", ".join(_words(m)).upper() for m in modes},
-                           mname={m["id"]: m["name"] for m in modes})
+                           mname={m["id"]: m["name"] for m in modes}, timedelta1=timedelta(days=1), tabs=tabs, tab=tab, cur_mode=cur_mode, sbs=sbs, busy=busy)
 
 
 @bp.route("/bank/account", methods=["POST"])
