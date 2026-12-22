@@ -531,7 +531,7 @@ SELECT d, SUM(a) AS a FROM (
   UNION ALL SELECT business_date, CASE WHEN kind IN ('returned','taken') THEN amount ELSE -amount END FROM hand_loan_txns
    WHERE counter AND NOT voided AND business_date BETWEEN %s AND %s
   UNION ALL SELECT business_date, CASE WHEN kind='fill' THEN -amount ELSE amount END FROM bowser_moves
-   WHERE NOT voided AND (kind='fill' OR counter) AND business_date BETWEEN %s AND %s
+   WHERE NOT voided AND ((kind='fill' AND fill_source='nozzle') OR counter) AND business_date BETWEEN %s AND %s
   UNION ALL SELECT business_date, -value FROM loyalty_txns
    WHERE counter AND NOT voided AND kind='redeem' AND business_date BETWEEN %s AND %s
   UNION ALL SELECT business_date, amount FROM tanker_sales

@@ -9,7 +9,7 @@ from flask import Blueprint, g, jsonify, redirect, render_template, request, fla
 from .. import db
 from ..security import assert_writable, audit, claim_form_token, current_user, login_required
 from ..services import avg_daily_sale, tank_reconciliation
-from ..util import UserError, clean, now_ist, parse_date, to_dec, today
+from ..util import UserError, clean, inr, now_ist, parse_date, to_dec, today
 
 bp = Blueprint("tanks", __name__)
 api = Blueprint("api", __name__)
@@ -130,7 +130,7 @@ def add_receipt():
     if not comps:
         raise UserError("Enter at least one compartment volume.")
     group = uuid.uuid4().hex[:12]
-    saved = []
+    saved, saved_rows = [], []
     with db.tx() as cur:
         claim_form_token(cur)
         assert_writable(cur, d)
@@ -167,6 +167,7 @@ def add_receipt():
                          head["carrier_name"], head["po_no"], head["po_date"], head["water_checked"],
                          json.dumps(g["comps"]), group, sum(dv, Decimal(0)) if dv else None))
             r = cur.fetchone()
+            saved_rows.append(r)
             saved.append(f"{t['name']} {vol} L")
             alert = ""
             if head["challan_density"] and head["observed_density"] and \
@@ -175,7 +176,15 @@ def add_receipt():
             audit(cur, "create", "fuel_receipt", r["id"],
                   f"Tanker {head['invoice_no']} → {t['name']}: {vol} L" + (f" (invoice {inv} L)" if inv else "") + alert,
                   after=r, business_date=d)
-    flash("Tanker receipt saved: " + ", ".join(saved) + ".", "success")
+        rows_saved = [r_ for r_ in saved_rows]
+        from ..books import auto_bill_from_receipt
+        bill = auto_bill_from_receipt(cur, rows_saved, current_user()["username"],
+                                      to_dec(request.form.get("invoice_amount"), "Invoice amount"))
+        if bill:
+            audit(cur, "create", "purchase_bill", bill["id"], f"Purchase bill {bill['bill_no']} from {bill['vendor_name']} "
+                  f"made from the tanker receipt", after=bill, business_date=d)
+    flash("Tanker receipt saved: " + ", ".join(saved) + "." + (f" Purchase bill {bill['bill_no']} for {bill['vendor_name']} "
+          f"({inr(bill['total'])}) made by itself." if bill else ""), "success")
     return redirect(url_for("tanks.index", d=d.isoformat()))
 
 

@@ -131,30 +131,40 @@ o.post("/tanks/receipt", {"business_date": Y.isoformat(), "tank_id": tank, "invo
                           "received_qty_l": "3990", "invoice_amount": "340000"})
 rec = sql("SELECT id FROM pump.fuel_receipts")
 rid = rec[0][0] if rec else ""
+ab = sql("SELECT bill_no, total, fuel_receipt_id, lines->0->>'dest' FROM pump.purchase_bills")
+check(ab and ab[0][0] == "INV9" and ab[0][1] == Decimal("340000.00") and ab[0][2] == rid and ab[0][3] == "tank",
+      f"tanker receipt made the oil company's purchase bill by itself {ab}")
+r = o.post("/purchases/new", {"vendor_id": vid, "bill_no": "X-1", "business_date": Y.isoformat(), "fuel_receipt_id": rid,
+                              "l_type": ["fuel"], "l_ref": ["HSD"], "l_name": ["HSD"], "l_qty": ["4000"], "l_rate": ["85"],
+                              "l_gst": ["0"], "l_dest": ["tank"], "l_hsn": [""], "l_unit": ["L"]})
+check(has(r, "already has purchase bill INV9"), "the same tanker receipt can't be billed twice")
 bill = {"vendor_id": vid, "bill_no": "B-101", "business_date": Y.isoformat(), "igst": "0", "location_id": locs["Store room"],
-        "fuel_receipt_id": rid, "other": "-0.40", "paid_now": "1000", "pay_mode": "Counter cash",
+        "other": "-0.40", "paid_now": "1000", "pay_mode": "Counter cash", "l_dest": ["", "", "direct"],
         "l_type": ["lube", "store", "fuel"], "l_ref": [str(lp), str(item), "HSD"], "l_name": ["Servo 1L", "AdBlue 20L", "HSD"],
         "l_qty": ["10", "4", "4000"], "l_rate": ["250", "900", "85"], "l_gst": ["18", "18", "0"],
         "l_hsn": ["27101980", "31021000", ""], "l_unit": ["pcs", "can", "L"]}
 r = o.post("/purchases/new", bill)
 check(any("Bill B-101 saved" in m for _, m in flashes(r)), f"bill saved {flashes(r)}")
-b = sql("SELECT id, taxable, tax, total FROM pump.purchase_bills")[0]
+b = sql("SELECT id, taxable, tax, total FROM pump.purchase_bills WHERE bill_no='B-101'")[0]
 # taxable 2500 + 3600 + 340000 = 346100 ; tax 450 + 648 = 1098 ; total = 347197.60
 check(b[1] == Decimal("346100.00") and b[2] == Decimal("1098.00") and b[3] == Decimal("347197.60"), f"bill maths {b}")
 check(one("SELECT SUM(qty) FROM pump.lube_moves WHERE product_id=%s AND NOT voided", (lp,)) == Decimal("15.00"),
       "lube stock 5 + 10 from the bill")
 check(one("SELECT purchase_rate FROM pump.lube_products") == Decimal("250.00"), "lube purchase rate updated")
+at = dict(sql("SELECT location_id, SUM(qty) FROM pump.lube_moves WHERE NOT voided GROUP BY 1"))
+check(at.get(locs["Store room"]) == Decimal("10.00") and at.get(locs["Sales counter"]) == Decimal("5.00"),
+      f"lube: 10 in the store room from the bill, 5 at the sales counter {at}")
 check(one("SELECT SUM(qty) FROM pump.store_moves WHERE NOT voided") == Decimal("6.00"), "store stock 2 + 4 from the bill")
 r = o.post("/purchases/new", bill)
 check(has(r, "already in the book"), "same bill number twice refused")
 bal = one("SELECT SUM(credit-debit) FROM pump.vendor_txns WHERE NOT voided")
-check(bal == Decimal("5000") + Decimal("347197.60") - 1000, f"vendor owes 351,197.60 (got {bal})")
+check(bal == Decimal("5000") + Decimal("340000") + Decimal("347197.60") - 1000, f"vendor owes 691,197.60 (got {bal})")
 r = o.post(f"/vendors/{vid}/pay", {"amount": "100000", "pay_mode": "Bank transfer", "business_date": T.isoformat()})
 check(has(r, "UTR"), "bank payment needs a reference")
 o.post(f"/vendors/{vid}/pay", {"amount": "100000", "pay_mode": "Bank transfer", "reference": "UTR55", "business_date": T.isoformat()})
 o.post(f"/vendors/{vid}/pay", {"kind": "debit_note", "amount": "850", "remarks": "10 L short", "business_date": T.isoformat()})
 r = o.get(f"/vendors/{vid}")
-check(r.status_code == 200 and has(r, "250,347.60".replace("250,347.60", "2,50,347.60")), "vendor page shows balance 2,50,347.60")
+check(r.status_code == 200 and has(r, "5,90,347.60"), "vendor page shows balance 5,90,347.60")
 for f in ("pdf", "xlsx"):
     r = o.get(f"/vendors/{vid}/statement.{f}")
     check(r.status_code == 200 and len(r.data) > 800, f"vendor statement {f}")
@@ -177,6 +187,25 @@ o.post("/warehouse/move", {"kind": "count", "item_id": item, "location_id": locs
 st = dict(sql("SELECT location_id, SUM(qty) FROM pump.store_moves WHERE NOT voided GROUP BY 1"))
 check(st[locs["Store room"]] == Decimal("2.00") and st[locs["Forecourt rack"]] == Decimal("1.00"), f"stock per place {st}")
 check(o.get("/warehouse/stock.xlsx").status_code == 200, "warehouse Excel")
+r = o.post("/warehouse/move", {"kind": "transfer", "item": f"l:{lp}", "location_id": locs["Store room"],
+                               "to_location_id": locs["Sales counter"], "qty": "4", "business_date": T.isoformat()})
+at = dict(sql("SELECT location_id, SUM(qty) FROM pump.lube_moves WHERE NOT voided GROUP BY 1"))
+check(at[locs["Store room"]] == 6 and at[locs["Sales counter"]] == 9, f"lube moved store room → sales counter {at}")
+r = o.post("/warehouse/move", {"kind": "sale", "item": f"l:{lp}", "location_id": locs["Sales counter"], "qty": "2",
+                               "pay_mode": "Counter cash", "business_date": T.isoformat()})
+tt, _ = day(T)
+check(tt["lube_cash"] == Decimal("700.00"), f"lube sold from the warehouse shows in Daily Closing lube cash ({tt['lube_cash']})")
+r = o.post("/warehouse/move", {"kind": "sale", "item": f"l:{lp}", "location_id": locs["Sales counter"], "qty": "1",
+                               "pay_mode": "Credit"})
+check(has(r, "entered in Daily Closing"), "lube on credit is sent to Daily Closing")
+r = o.post("/warehouse/move", {"kind": "count", "item": f"l:{lp}", "location_id": locs["Store room"], "qty": "5",
+                               "business_date": T.isoformat()})
+check(one("SELECT SUM(qty) FROM pump.lube_moves WHERE product_id=%s AND NOT voided", (lp,)) == Decimal("12.00"),
+      "lube total = 15 − 2 sold − 1 counted short")
+r = o.get("/warehouse")
+check(has(r, "Servo 1L") and has(r, "Lube"), "warehouse lists lube with the store items")
+r = o.get("/lube")
+check(r.status_code == 200, "lube page still fine")
 
 print("Hand loans")
 o.post("/hand-loans/entry", {"name": "Ramesh", "kind": "given", "amount": "500", "pay_mode": "Counter cash", "business_date": Y.isoformat()})
@@ -209,7 +238,11 @@ r = o.post("/bowser/move", {"bowser_id": bw, "kind": "delivery", "litres": "900"
 check(has(r, "has only 500"), "cannot deliver more than in the bowser")
 o.post("/bowser/move", {"bowser_id": bw, "kind": "dip", "litres": "495"})
 check(one("SELECT litres - book_litres FROM pump.bowser_moves WHERE kind='dip'") == Decimal("-5.00"), "bowser dip loss 5 L")
-check(one("SELECT debit FROM pump.party_txns WHERE kind='bowser'") == Decimal("27000.00"), "bowser credit 300 L x 90 on party")
+check(one("SELECT debit FROM pump.party_txns WHERE kind='tanker_sale' AND remarks LIKE 'Bowser%%'") == Decimal("27000.00"),
+      "bowser credit 300 L x 90 on the party, as a bulk sale with a bill")
+check(one("SELECT COUNT(*) FROM pump.tanker_sales WHERE source='bowser'") == 2, "both bowser deliveries are bulk sales")
+check(one("SELECT COUNT(*) FROM pump.bowser_moves WHERE kind='delivery' AND tanker_sale_id IS NOT NULL") == 2,
+      "bowser stock goes down with each sale")
 
 print("Receipts & interest")
 r = o.get("/receipts")
@@ -237,13 +270,20 @@ o.post("/parties/txn", {"party": pid, "kind": "payment", "amount": "8000", "pay_
                         "business_date": Y.isoformat()})
 
 print("Tanker sale & e-way bill")
-r = o.post("/tanker-sales/new", {"party_id": pid, "fuel_code": "HSD", "litres": "6000", "rate": "88", "freight": "1500",
-                                 "pay_mode": "Credit", "vehicle_no": "wb 25 c 9", "cost_rate": "85", "delivered_l": "5985",
-                                 "distance_km": "40", "to_place": "Kharagpur"})
-sid = one("SELECT id FROM pump.tanker_sales")
-check(one("SELECT amount FROM pump.tanker_sales") == Decimal("529500.00"), "tanker sale 6000 x 88 + 1500")
-check(one("SELECT debit FROM pump.party_txns WHERE kind='tanker_sale'") == Decimal("529500.00"), "tanker sale on party account")
-check(one("SELECT bill_no FROM pump.tanker_sales").startswith("TS/"), "tanker bill number")
+ts = {"source": "depot", "purchase_bill_id": b[0], "party_id": pid, "litres": "6000", "rate": "88", "freight": "1500",
+      "pay_mode": "Credit", "vehicle_no": "wb 25 c 9", "delivered_l": "3985", "distance_km": "40", "to_place": "Kharagpur"}
+r = o.post("/tanker-sales/new", ts)
+check(has(r, "Only 4000"), "can't sell more than the depot load on the bill")
+ts["litres"] = "4000"
+o.post("/tanker-sales/new", ts)
+sid = one("SELECT id FROM pump.tanker_sales WHERE source='depot'")
+check(one("SELECT amount FROM pump.tanker_sales WHERE id=%s", (sid,)) == Decimal("353500.00"), "tanker sale 4000 x 88 + 1500")
+check(one("SELECT cost_rate FROM pump.tanker_sales WHERE id=%s", (sid,)) == Decimal("85.00"), "purchase rate taken from the bill")
+check(one("SELECT debit FROM pump.party_txns WHERE kind='tanker_sale' AND challan_no LIKE 'TS/%%' AND remarks LIKE 'Tanker%%'")
+      == Decimal("353500.00"), "tanker sale on party account")
+check(one("SELECT bill_no FROM pump.tanker_sales WHERE id=%s", (sid,)).startswith("TS/"), "tanker bill number")
+r = o.get(f"/purchases/{b[0]}")
+check(has(r, "Sold straight to customers") and not has(r, "still to sell"), "bill shows its load sold, nothing left")
 o.post(f"/eway-bills/from-sale/{sid}")
 eid = one("SELECT id FROM pump.eway_bills")
 r = o.post("/eway-bills/export", {"ids": [eid]})
@@ -255,6 +295,7 @@ o.post(f"/eway-bills/{eid}", {"doc_type": "INV", "doc_no": "TS/26-27/0001", "doc
                              "unit": "LTR", "taxable": "529500", "gst_rate": "0", "igst": "0", "vehicle_no": "WB25C9",
                              "distance_km": "40", "transporter": "", "transporter_id": ""})
 sql("UPDATE pump.settings SET value='19ABCDE9999F1Z5' WHERE key='station_gstin'")
+sql("UPDATE pump.eway_bills SET doc_no=(SELECT bill_no FROM pump.tanker_sales WHERE id=%s)", (sid,))
 r = o.post("/eway-bills/export", {"ids": [eid]})
 try:
     j = json.loads(r.data)
@@ -442,15 +483,24 @@ sql("UPDATE pump.days SET status='open' WHERE business_date=%s", (Y,))
 
 print("Cancelling")
 r = o.post(f"/purchases/{b[0]}/void", {"reason": "typed wrong"})
-check(has(r, "be taken back out"), "a bill whose stock was already used can't be cancelled blindly")
-o.post("/warehouse/move", {"kind": "purchase", "item_id": item, "location_id": locs["Store room"], "qty": "1"})
+check(has(r, "Cancel those first"), "a bill whose load was sold can't be cancelled before the sale")
+o.post(f"/tanker-sales/{sid}/void", {"reason": "wrong"})
 r = o.post(f"/purchases/{b[0]}/void", {"reason": "typed wrong"})
-check(one("SELECT voided FROM pump.purchase_bills"), "bill cancelled")
-check(one("SELECT SUM(qty) FROM pump.store_moves WHERE NOT voided") == 0, "its store stock went back out")
-check(one("SELECT SUM(qty) FROM pump.lube_moves WHERE product_id=%s AND NOT voided", (lp,)) == Decimal("5.00"), "its lube stock went back out")
-bm = one("SELECT id FROM pump.bowser_moves WHERE party_txn_id IS NOT NULL")
-o.post(f"/bowser/move/{bm}/void", {"reason": "x"})
-check(one("SELECT voided FROM pump.party_txns WHERE kind='bowser'"), "cancelling a bowser delivery cancels its party entry")
+check(has(r, "be taken back out"), "a bill whose stock was already used can't be cancelled blindly")
+o.post("/warehouse/move", {"kind": "purchase", "item_id": item, "location_id": locs["Store room"], "qty": "5"})
+o.post("/warehouse/move", {"kind": "purchase", "item": f"l:{lp}", "location_id": locs["Store room"], "qty": "5",
+                           "business_date": T.isoformat()})
+r = o.post(f"/purchases/{b[0]}/void", {"reason": "typed wrong"})
+check(one("SELECT voided FROM pump.purchase_bills WHERE id=%s", (b[0],)), "bill cancelled")
+check(one("SELECT SUM(qty) FROM pump.store_moves WHERE NOT voided") == 4, "its store stock went back out")
+check(one("SELECT SUM(qty) FROM pump.lube_moves WHERE product_id=%s AND NOT voided", (lp,)) == Decimal("7.00"), "its lube stock went back out")
+check(one("SELECT MIN(s) FROM (SELECT SUM(qty) AS s FROM pump.lube_moves WHERE NOT voided GROUP BY location_id) x") >= 0,
+      "no place goes below zero")
+bs = one("SELECT tanker_sale_id FROM pump.bowser_moves WHERE party_txn_id IS NOT NULL")
+o.post(f"/tanker-sales/{bs}/void", {"reason": "x"})
+check(one("SELECT voided FROM pump.party_txns WHERE kind='tanker_sale' AND remarks LIKE 'Bowser%%'")
+      and one("SELECT voided FROM pump.bowser_moves WHERE tanker_sale_id=%s", (bs,)),
+      "cancelling a bowser sale cancels its party entry and gives the litres back to the bowser")
 
 print("Operator")
 o.post("/users/new", {"username": "ravi", "full_name": "Ravi", "role": "operator", "password": "Ravi@12345"})

@@ -8,7 +8,7 @@
  ('receipts.index','payments','Transport receipts','--c-transport', k.to_receive|inr, 'to receive · ' ~ (k.received|inr) ~ ' in this month'),
  ('store.index','warehouse','Warehouse','--c-lube', k.stock_value|inr, (k.low ~ ' item(s) low') if k.low else 'stock value'),
  ('bowser.index','bowser','Bowser','--c-tanks', (k.bowser_l|qty) ~ ' L', 'delivered this month'),
- ('tanker.index','tanker_sales','Tanker sales','--c-tanks', k.tanker_a|inr, (k.tanker_l|qty) ~ ' L this month'),
+ ('tanker.index','tanker_sales|bowser','Bulk sales (tanker + bowser)','--c-tanks', k.tanker_a|inr, (k.tanker_l|qty) ~ ' L this month'),
  ('tanker.eway','tanker_sales','E-way bills','--c-tanks', k.ewb, 'drafts to upload'),
  ('bank.index','bank','Bank & POS','--c-accounts', k.bank_open, 'lines not matched'),
  ('loans.index','hand_loans','Hand loans','--c-accounts', k.loans_out|inr, 'people owe · we owe ' ~ (k.loans_in|inr)),

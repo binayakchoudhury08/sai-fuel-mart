@@ -9,7 +9,7 @@ from decimal import Decimal
 from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 
 from .. import db
-from ..books import OUT_MODES, q2
+from ..books import OUT_MODES, bowser_book, fuel_cost, load_left, q2
 from ..exports import workbook_bytes
 from ..security import assert_writable, audit, can, claim_form_token, current_user, login_required
 from ..services import fuels, party_balance, rates_for, settings_map
@@ -38,7 +38,7 @@ def _next_bill(cur, d):
 
 
 @bp.route("/tanker-sales")
-@login_required("tanker_sales")
+@login_required("tanker_sales|bowser")
 def index():
     start, end = period(30)
     with db.tx() as cur:
@@ -59,7 +59,7 @@ def index():
 
 
 @bp.route("/tanker-sales/new")
-@login_required("tanker_sales")
+@login_required("tanker_sales|bowser")
 def new():
     with db.tx() as cur:
         cur.execute("SELECT id, name, gstin, address FROM parties WHERE active ORDER BY name")
@@ -67,86 +67,138 @@ def new():
         fl = fuels(cur)
         rates = rates_for(cur, today())
         cur.execute("""SELECT b.id, b.bill_no, b.business_date, v.name FROM purchase_bills b JOIN vendors v ON v.id=b.vendor_id
-                       WHERE NOT b.voided AND b.business_date >= %s ORDER BY b.business_date DESC LIMIT 40""",
+                       WHERE NOT b.voided AND b.business_date >= %s AND EXISTS (SELECT 1 FROM jsonb_array_elements(b.lines) l
+                       WHERE l->>'type'='fuel' AND l->>'dest'='direct') ORDER BY b.business_date DESC""",
                     (today() - timedelta(days=60),))
-        bills = cur.fetchall()
-    return render_template("books/tanker_form.html", parties=parties, fuels=fl, rates=rates, bills=bills, OUT_MODES=OUT_MODES)
+        loads = []
+        for b in cur.fetchall():
+            left, ln = load_left(cur, b["id"])
+            if left > 0 or b["id"] == int_arg("bill", request.args):
+                loads.append(dict(b, left=left, fuel=ln["ref"] if ln else "", rate=ln["rate"] if ln else ""))
+        cur.execute("SELECT * FROM bowsers WHERE active ORDER BY id")
+        bowsers = [dict(w, book=bowser_book(cur, w["id"]), cost=fuel_cost(cur, w["fuel_code"])) for w in cur.fetchall()]
+    return render_template("books/tanker_form.html", parties=parties, fuels=fl, rates=rates, loads=loads, bowsers=bowsers,
+                           OUT_MODES=OUT_MODES, sel_bill=int_arg("bill", request.args), sel_bowser=int_arg("bowser", request.args))
+
+
+def create_sale(cur, f, u):
+    """One bulk fuel sale, from a depot load (purchase bill) or from the bowser. Puts it on the party's account (credit)
+    or in the counter (cash), takes the litres out of the bowser, and gives it a bill number."""
+    d = parse_date(f.get("business_date") or today().isoformat())
+    if d > today():
+        raise UserError("You cannot enter a future date.")
+    source = "bowser" if f.get("source") == "bowser" else "depot"
+    litres = to_dec(f.get("litres"), "Litres")
+    ms, me = to_dec(f.get("meter_start"), "Meter start"), to_dec(f.get("meter_end"), "Meter end")
+    if ms and me:
+        if me < ms:
+            raise UserError("Meter end is less than meter start.")
+        litres = me - ms
+    if litres <= 0 or litres > 60000:
+        raise UserError("Write the litres (or the meter start and end).")
+    freight = to_dec(f.get("freight"), "Freight")
+    mode = f.get("pay_mode") or "Credit"
+    if mode not in OUT_MODES:
+        raise UserError("Choose how the customer pays.")
+    pid = int(f.get("party_id") or 0) or None
+    bill_id, bw, code, cost = None, None, f.get("fuel_code") or "HSD", to_dec(f.get("cost_rate"), "Purchase rate")
+    if source == "bowser":
+        cur.execute("SELECT * FROM bowsers WHERE id=%s AND active FOR UPDATE", (int(f.get("bowser_id") or 0),))
+        bw = cur.fetchone()
+        if not bw:
+            raise UserError("Choose the bowser.")
+        code = bw["fuel_code"]
+        have = bowser_book(cur, bw["id"])
+        if litres > have + Decimal("0.5"):
+            raise UserError(f"{bw['name']} has only {have} L by the book. Record a dip check if that is wrong.")
+        cost = cost or fuel_cost(cur, code)
+    else:
+        bill_id = int(f.get("purchase_bill_id") or 0) or None
+        if bill_id:
+            left, ln = load_left(cur, bill_id)
+            if not ln:
+                raise UserError("That purchase bill has no fuel marked 'sold straight to a customer'.")
+            if litres > left * Decimal("1.005") + 1:
+                raise UserError(f"Only {left} L of that load is left to sell.")
+            code = ln["ref"] or code
+            cost = cost or Decimal(str(ln.get("rate") or 0))
+    rate = to_dec(f.get("rate"), "Rate") or rates_for(cur, d).get(code) or ZERO
+    if rate <= 0:
+        raise UserError("Write the selling rate per litre.")
+    amount = money(litres * rate + freight)
+    p = None
+    if pid:
+        cur.execute("SELECT * FROM parties WHERE id=%s FOR UPDATE", (pid,))
+        p = cur.fetchone()
+    if mode == "Credit" and not p:
+        raise UserError("Choose the party for a credit sale.")
+    customer = clean(f.get("customer"), 100) or (p["name"] if p else "")
+    if not customer:
+        raise UserError("Write the customer's name.")
+    site = clean(f.get("site"), 120)
+    row = {"business_date": d, "bill_no": _next_bill(cur, d), "party_id": pid, "customer": customer,
+           "customer_gstin": clean(f.get("customer_gstin"), 15).upper() or (p["gstin"] if p else ""),
+           "customer_address": clean(f.get("customer_address"), 300) or (p["address"] if p else ""),
+           "fuel_code": code, "vehicle_no": (bw["vehicle_no"] if bw else clean(f.get("vehicle_no"), 20).upper().replace(" ", "")),
+           "driver": clean(f.get("driver"), 60) or (bw["driver"] if bw else ""), "litres": litres,
+           "delivered_l": to_dec(f.get("delivered_l"), "Litres delivered") or (litres if bw else None),
+           "density_load": to_dec(f.get("density_load"), "Density at loading") or None,
+           "temp_load": to_dec(f.get("temp_load"), "Temperature at loading") or None,
+           "density_drop": to_dec(f.get("density_drop"), "Density at delivery") or None,
+           "temp_drop": to_dec(f.get("temp_drop"), "Temperature at delivery") or None,
+           "rate": rate, "freight": freight, "amount": amount, "cost_rate": cost, "purchase_bill_id": bill_id,
+           "pay_mode": mode, "counter": mode == "Counter cash", "party_txn_id": None, "source": source,
+           "bowser_id": bw["id"] if bw else None, "site": site,
+           "from_place": clean(f.get("from_place"), 80), "to_place": clean(f.get("to_place"), 80) or site,
+           "distance_km": int(to_dec(f.get("distance_km"), "Distance") or 0),
+           "remarks": clean(f.get("remarks"), 200), "created_by": u}
+    if mode == "Credit":
+        if Decimal(p["credit_limit"]) > 0 and party_balance(cur, pid) + amount > Decimal(p["credit_limit"]) \
+                and not can("credit_limit_override"):
+            raise UserError(f"Credit limit crossed for {p['name']} (limit {inr(p['credit_limit'])}).")
+        assert_writable(cur, d)
+        cur.execute("""INSERT INTO party_txns (party_id, business_date, kind, fuel_code, qty, rate, debit, vehicle_no,
+                                               challan_no, remarks, created_by)
+                       VALUES (%s,%s,'tanker_sale',%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                    (pid, d, code, litres, rate, amount, row["vehicle_no"], row["bill_no"],
+                     (f"Bowser {bw['name']}" + (f" at {site}" if site else "") if bw else f"Tanker sale {row['bill_no']}")
+                     + (f" + freight {freight}" if freight else ""), u))
+        row["party_txn_id"] = cur.fetchone()["id"]
+    if row["counter"]:
+        assert_writable(cur, d)
+        cur.execute("INSERT INTO days (business_date) VALUES (%s) ON CONFLICT DO NOTHING", (d,))
+    cols = list(row)
+    cur.execute(f"INSERT INTO tanker_sales ({', '.join(cols)}) VALUES ({', '.join('%(' + c + ')s' for c in cols)}) RETURNING *",
+                row)
+    s = cur.fetchone()
+    if bw:
+        cur.execute("""INSERT INTO bowser_moves (bowser_id, business_date, kind, litres, rate, amount, meter_start, meter_end,
+                                                 customer, site, party_id, party_txn_id, pay_mode, counter, tanker_sale_id,
+                                                 remarks, created_by)
+                       VALUES (%s,%s,'delivery',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,FALSE,%s,%s,%s)""",
+                    (bw["id"], d, -litres, rate, amount, ms or None, me or None, customer, site, pid, row["party_txn_id"],
+                     mode, s["id"], f"Bill {s['bill_no']}", u))
+    audit(cur, "create", "tanker_sale", s["id"], f"{'Bowser' if bw else 'Tanker'} sale {s['bill_no']}: {litres} L {code} to "
+          f"{customer}, {inr(amount)} ({mode})", after=s, business_date=d)
+    return s
 
 
 @bp.route("/tanker-sales/new", methods=["POST"])
-@login_required("tanker_sales")
+@login_required("tanker_sales|bowser")
 def save():
-    d = parse_date(request.form.get("business_date") or today().isoformat())
-    if d > today():
-        raise UserError("You cannot enter a future date.")
-    code = request.form.get("fuel_code") or "HSD"
-    litres = to_dec(request.form.get("litres"), "Litres loaded", allow_blank=False)
-    if litres <= 0 or litres > 60000:
-        raise UserError("Litres loaded must be between 1 and 60,000.")
-    delivered = to_dec(request.form.get("delivered_l"), "Litres delivered") or None
-    freight = to_dec(request.form.get("freight"), "Freight")
-    mode = request.form.get("pay_mode") or "Credit"
-    if mode not in OUT_MODES:
-        raise UserError("Choose how the customer pays.")
-    pid = int_arg("party_id") or None
-    u = _user()
     with db.tx() as cur:
         claim_form_token(cur)
-        rate = to_dec(request.form.get("rate"), "Rate") or rates_for(cur, d).get(code) or ZERO
-        if rate <= 0:
-            raise UserError("Write the selling rate per litre.")
-        amount = money(litres * rate + freight)
-        p = None
-        if pid:
-            cur.execute("SELECT * FROM parties WHERE id=%s FOR UPDATE", (pid,))
-            p = cur.fetchone()
-        if mode == "Credit" and not p:
-            raise UserError("Choose the party for a credit sale.")
-        customer = clean(request.form.get("customer"), 100) or (p["name"] if p else "")
-        if not customer:
-            raise UserError("Write the customer's name.")
-        bill_id = int_arg("purchase_bill_id") or None
-        row = {"business_date": d, "bill_no": _next_bill(cur, d), "party_id": pid, "customer": customer,
-               "customer_gstin": clean(request.form.get("customer_gstin"), 15).upper() or (p["gstin"] if p else ""),
-               "customer_address": clean(request.form.get("customer_address"), 300) or (p["address"] if p else ""),
-               "fuel_code": code, "vehicle_no": clean(request.form.get("vehicle_no"), 20).upper().replace(" ", ""),
-               "driver": clean(request.form.get("driver"), 60), "litres": litres, "delivered_l": delivered,
-               "density_load": to_dec(request.form.get("density_load"), "Density at loading") or None,
-               "temp_load": to_dec(request.form.get("temp_load"), "Temperature at loading") or None,
-               "density_drop": to_dec(request.form.get("density_drop"), "Density at delivery") or None,
-               "temp_drop": to_dec(request.form.get("temp_drop"), "Temperature at delivery") or None,
-               "rate": rate, "freight": freight, "amount": amount,
-               "cost_rate": to_dec(request.form.get("cost_rate"), "Purchase rate"), "purchase_bill_id": bill_id,
-               "pay_mode": mode, "counter": mode == "Counter cash", "party_txn_id": None,
-               "from_place": clean(request.form.get("from_place"), 80), "to_place": clean(request.form.get("to_place"), 80),
-               "distance_km": int(to_dec(request.form.get("distance_km"), "Distance") or 0),
-               "remarks": clean(request.form.get("remarks"), 200), "created_by": u}
-        if mode == "Credit":
-            if Decimal(p["credit_limit"]) > 0 and party_balance(cur, pid) + amount > Decimal(p["credit_limit"]) \
-                    and not can("credit_limit_override"):
-                raise UserError(f"Credit limit crossed for {p['name']} (limit {inr(p['credit_limit'])}).")
-            assert_writable(cur, d)
-            cur.execute("""INSERT INTO party_txns (party_id, business_date, kind, fuel_code, qty, rate, debit, vehicle_no,
-                                                   challan_no, remarks, created_by)
-                           VALUES (%s,%s,'tanker_sale',%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                        (pid, d, code, litres, rate, amount, row["vehicle_no"], row["bill_no"],
-                         f"Tanker sale {row['bill_no']}" + (f" + freight {freight}" if freight else ""), u))
-            row["party_txn_id"] = cur.fetchone()["id"]
-        if row["counter"]:
-            assert_writable(cur, d)
-            cur.execute("INSERT INTO days (business_date) VALUES (%s) ON CONFLICT DO NOTHING", (d,))
-        cols = list(row)
-        cur.execute(f"INSERT INTO tanker_sales ({', '.join(cols)}) VALUES ({', '.join('%(' + c + ')s' for c in cols)}) RETURNING *",
-                    row)
-        s = cur.fetchone()
-        audit(cur, "create", "tanker_sale", s["id"], f"Tanker sale {s['bill_no']}: {litres} L {code} to {customer}, "
-              f"{inr(amount)} ({mode})", after=s, business_date=d)
-    flash(f"Tanker sale {s['bill_no']} saved: {inr(amount)}.", "success")
+        s = create_sale(cur, request.form, _user())
+    flash(f"{'Bowser' if s['source'] == 'bowser' else 'Tanker'} sale {s['bill_no']} saved: {inr(s['amount'])} ({s['pay_mode']})."
+          + (" Added to today's counter cash." if s["counter"] else ""), "success")
+    back = request.form.get("_back")
+    if back and back.startswith("/") and not back.startswith("//"):
+        return redirect(back)
     return redirect(url_for("tanker.sale", sid=s["id"]))
 
 
 @bp.route("/tanker-sales/<int:sid>")
-@login_required("tanker_sales")
+@login_required("tanker_sales|bowser")
 def sale(sid):
     with db.tx() as cur:
         cur.execute("SELECT s.*, p.name AS party_name FROM tanker_sales s LEFT JOIN parties p ON p.id=s.party_id WHERE s.id=%s",
@@ -193,6 +245,8 @@ def void(sid):
             abort(404)
         if s["counter"] or s["party_txn_id"]:
             assert_writable(cur, s["business_date"])
+        cur.execute("""UPDATE bowser_moves SET voided=TRUE, void_reason=%s, voided_by=%s, voided_at=NOW()
+                       WHERE tanker_sale_id=%s AND NOT voided""", (f"Sale cancelled: {reason}", _user(), sid))
         cur.execute("UPDATE tanker_sales SET voided=TRUE, void_reason=%s, voided_by=%s, voided_at=NOW() WHERE id=%s",
                     (reason, _user(), sid))
         if s["party_txn_id"]:

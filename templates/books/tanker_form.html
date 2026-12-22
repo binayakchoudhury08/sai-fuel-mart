@@ -1,32 +1,43 @@
-{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}New tanker sale{% endblock %}
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_head.html" import head %}{% block title %}New bulk sale{% endblock %}
 {% block content %}
 {% include "books/_tabs.html" %}
-<div class="pagehead">{{ head('truck', '--c-tanks', 'New tanker sale', 'A load sold straight to a customer.') }}</div>
+<div class="pagehead">{{ head('truck', '--c-tanks', 'New bulk sale', 'Fuel sold in bulk — from a depot load (oil company bill) or delivered by the bowser.') }}</div>
 <form method="post" action="{{ url_for('tanker.save') }}" data-ts>{{ hidden() }}
-<section class="section" style="--sc:var(--c-tanks)"><header><h2><span class="n">1</span>Customer</h2></header><div class="body"><div class="fields">
-<div><label>Party (for credit)</label><select name="party_id" data-p><option value="">Not a party</option>{% for p in parties %}<option value="{{ p.id }}" data-g="{{ p.gstin }}" data-a="{{ p.address }}">{{ p.name }}</option>{% endfor %}</select></div>
-<div><label>Customer name</label><input name="customer" placeholder="if not a party"></div><div><label>GSTIN</label><input name="customer_gstin" maxlength="15"></div>
-<div class="wide"><label>Address</label><input name="customer_address"></div>
-<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
-<div><label>Paid by</label><select name="pay_mode">{% for m, h in OUT_MODES.items() %}<option value="{{ m }}" title="{{ h }}">{{ m }}</option>{% endfor %}</select></div></div></div></section>
-<section class="section" style="--sc:var(--c-tanks)"><header><h2><span class="n">2</span>Load</h2></header><div class="body"><div class="fields">
-<div><label>Fuel</label><select name="fuel_code" data-f>{% for f in fuels %}<option value="{{ f.code }}" data-r="{{ rates.get(f.code) or '' }}" {{ 'selected' if f.code == 'HSD' }}>{{ f.name }}</option>{% endfor %}</select></div>
-<div><label>Litres loaded / billed</label><input name="litres" inputmode="decimal" required data-c></div>
+<section class="section" style="--sc:var(--c-tanks)"><header><h2><span class="n">1</span>Where the fuel comes from</h2></header><div class="body">
+<div class="btnrow" style="margin-bottom:10px"><label class="check"><input type="radio" name="source" value="depot" {{ 'checked' if not sel_bowser }}> Depot load (oil company bill, our tanks untouched)</label>
+<label class="check"><input type="radio" name="source" value="bowser" {{ 'checked' if sel_bowser }}> Our bowser</label></div>
+<div class="fields">
+<div data-src="depot" class="wide"><label>Load (purchase bill with fuel “sold straight to a customer”)</label><select name="purchase_bill_id" data-load><option value="">No bill yet</option>{% for l in loads %}<option value="{{ l.id }}" data-fuel="{{ l.fuel }}" data-rate="{{ l.rate }}" data-left="{{ l.left }}" {{ 'selected' if l.id == sel_bill }}>{{ l.business_date|d }} · {{ l.name }} · {{ l.bill_no }} — {{ l.left|qty }} L left</option>{% endfor %}</select></div>
+<div data-src="depot"><label>Fuel</label><select name="fuel_code" data-f>{% for f in fuels %}<option value="{{ f.code }}" data-r="{{ rates.get(f.code) or '' }}" {{ 'selected' if f.code == 'HSD' }}>{{ f.name }}</option>{% endfor %}</select></div>
+<div data-src="bowser"><label>Bowser</label><select name="bowser_id" data-bw>{% for w in bowsers %}<option value="{{ w.id }}" data-cost="{{ w.cost }}" data-r="{{ rates.get(w.fuel_code) or '' }}" {{ 'selected' if w.id == sel_bowser }}>{{ w.name }} · {{ w.fuel_code }} · {{ w.book|qty }} L in it</option>{% else %}<option value="">No bowser added</option>{% endfor %}</select></div>
+<div data-src="bowser"><label>Meter start</label><input name="meter_start" inputmode="decimal"></div><div data-src="bowser"><label>Meter end</label><input name="meter_end" inputmode="decimal"></div>
+<div><label>Litres</label><input name="litres" inputmode="decimal" data-c placeholder="or meter start / end"></div>
 <div><label>Selling rate (₹/L)</label><input name="rate" inputmode="decimal" data-c data-rate></div>
 <div><label>Freight (₹)</label><input name="freight" inputmode="decimal" value="0" data-c></div>
-<div><label>Purchase rate (₹/L, for margin)</label><input name="cost_rate" inputmode="decimal"></div>
-<div><label>Purchase bill</label><select name="purchase_bill_id"><option value="">—</option>{% for b in bills %}<option value="{{ b.id }}">{{ b.business_date|d }} · {{ b.name }} · {{ b.bill_no }}</option>{% endfor %}</select></div>
-<div><label>Vehicle no.</label><input name="vehicle_no" autocapitalize="characters"></div><div><label>Driver</label><input name="driver"></div>
-<div><label>Density at loading</label><input name="density_load" inputmode="decimal"></div><div><label>Temp. at loading °C</label><input name="temp_load" inputmode="decimal"></div>
-<div><label>From</label><input name="from_place"></div><div><label>To</label><input name="to_place"></div><div><label>Distance (km)</label><input name="distance_km" inputmode="numeric"></div>
+<div><label>Purchase rate (₹/L, for margin)</label><input name="cost_rate" inputmode="decimal" data-cost></div>
 </div><p data-total style="font:700 1.3rem var(--cond);margin:12px 0 0"></p></div></section>
-<section class="section" style="--sc:var(--c-tanks)"><header><h2><span class="n">3</span>Delivery (now or later)</h2></header><div class="body"><div class="fields">
-<div><label>Litres delivered</label><input name="delivered_l" inputmode="decimal"></div><div><label>Density at delivery</label><input name="density_drop" inputmode="decimal"></div>
-<div><label>Temp. at delivery °C</label><input name="temp_drop" inputmode="decimal"></div><div class="wide"><label>Remarks</label><input name="remarks"></div></div>
-<p class="hint">Credit goes on the party's account as a “Tanker sale” line. Counter cash adds to that day's Daily Closing cash.</p><p><button class="btn">Save tanker sale</button></p></div></section></form>
-<script>(function(){var f=document.querySelector('[data-ts]'),fu=f.querySelector('[data-f]'),r=f.querySelector('[data-rate]'),p=f.querySelector('[data-p]');
-function fill(){var o=fu.selectedOptions[0];if(!r.value&&o.dataset.r)r.placeholder='today ₹'+o.dataset.r;calc()}
-function calc(){var q=+f.litres.value||0,rr=+r.value||+(fu.selectedOptions[0].dataset.r||0),fr=+f.freight.value||0;f.querySelector('[data-total]').textContent=q?'Bill: ₹'+(q*rr+fr).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}):''}
+<section class="section" style="--sc:var(--c-tanks)"><header><h2><span class="n">2</span>Customer</h2></header><div class="body"><div class="fields">
+<div><label>Party (for credit)</label><select name="party_id" data-p><option value="">Not a party</option>{% for p in parties %}<option value="{{ p.id }}" data-g="{{ p.gstin }}" data-a="{{ p.address }}">{{ p.name }}</option>{% endfor %}</select></div>
+<div><label>Customer name</label><input name="customer" placeholder="if not a party"></div><div><label>GSTIN</label><input name="customer_gstin" maxlength="15"></div>
+<div><label>Site</label><input name="site"></div><div class="wide"><label>Address</label><input name="customer_address"></div>
+<div><label>Date</label><input type="date" name="business_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
+<div><label>Paid by</label><select name="pay_mode">{% for m, h in OUT_MODES.items() %}<option value="{{ m }}" title="{{ h }}">{{ m }}</option>{% endfor %}</select></div></div></div></section>
+<section class="section" style="--sc:var(--c-tanks)"><header><h2><span class="n">3</span>Transport &amp; delivery</h2></header><div class="body"><div class="fields">
+<div data-src="depot"><label>Vehicle no.</label><input name="vehicle_no" autocapitalize="characters"></div><div><label>Driver</label><input name="driver"></div>
+<div data-src="depot"><label>Density at loading</label><input name="density_load" inputmode="decimal"></div><div data-src="depot"><label>Temp. at loading °C</label><input name="temp_load" inputmode="decimal"></div>
+<div><label>From</label><input name="from_place"></div><div><label>To</label><input name="to_place"></div><div><label>Distance (km)</label><input name="distance_km" inputmode="numeric"></div>
+<div data-src="depot"><label>Litres delivered (now or later)</label><input name="delivered_l" inputmode="decimal"></div>
+<div class="wide"><label>Remarks</label><input name="remarks"></div></div>
+<p class="hint">Credit goes on the party's account. Counter cash adds to that day's Daily Closing cash. A bowser sale takes the litres out of the bowser. Every sale gets a bill and can get an e-way bill.</p><p><button class="btn">Save sale</button></p></div></section></form>
+<script>(function(){var f=document.querySelector('[data-ts]'),fu=f.querySelector('[data-f]'),r=f.querySelector('[data-rate]'),p=f.querySelector('[data-p]'),ld=f.querySelector('[data-load]'),bw=f.querySelector('[data-bw]'),cost=f.querySelector('[data-cost]');
+function src(){return f.querySelector('[name=source]:checked').value}
+function today(){if(src()==='bowser'){var o=bw.selectedOptions[0];return o?+(o.dataset.r||0):0}var o2=fu.selectedOptions[0];return +(o2.dataset.r||0)}
+function up(){var s=src();f.querySelectorAll('[data-src]').forEach(function(e){e.hidden=e.dataset.src!==s});
+ if(s==='depot'){var o=ld.selectedOptions[0];if(o&&o.value){if(o.dataset.fuel)fu.value=o.dataset.fuel;cost.placeholder='bill ₹'+o.dataset.rate}else cost.placeholder=''}
+ else{var b=bw.selectedOptions[0];cost.placeholder=b&&+b.dataset.cost?'last bill ₹'+b.dataset.cost:''}
+ r.placeholder=today()?'today ₹'+today():'';calc()}
+function calc(){var q=+f.litres.value||((+f.meter_end.value||0)-(+f.meter_start.value||0))||0,rr=+r.value||today(),fr=+f.freight.value||0;f.querySelector('[data-total]').textContent=q>0?'Bill: ₹'+(q*rr+fr).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}):''}
 p.addEventListener('change',function(){var o=p.selectedOptions[0];if(o.value){if(!f.customer_gstin.value)f.customer_gstin.value=o.dataset.g;if(!f.customer_address.value)f.customer_address.value=o.dataset.a}});
-fu.addEventListener('change',fill);f.querySelectorAll('[data-c]').forEach(function(e){e.addEventListener('input',calc)});fill()})();</script>
+f.querySelectorAll('[name=source]').forEach(function(e){e.addEventListener('change',up)});[fu,ld,bw].forEach(function(e){e&&e.addEventListener('change',up)});
+f.querySelectorAll('[data-c],[name=meter_start],[name=meter_end]').forEach(function(e){e.addEventListener('input',calc)});up()})();</script>
 {% endblock %}

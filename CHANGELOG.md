@@ -1,3 +1,18 @@
+## 4.2.0 — One connected chain
+
+- **Lube is warehouse stock**: one stock, at places. Daily Closing lube sales come out of the sales counter (settable);
+  purchase-bill lube lines arrive at the chosen place; the warehouse moves, counts, issues and sells lube (cash sales show in
+  Daily Closing lube cash; credit lube stays in Daily Closing). Old lube moves are at the sales counter.
+- **Tanker receipt → purchase bill by itself**: a receipt with its invoice amount makes the oil company's bill (first active
+  vendor of type "Oil company"); one receipt can't be billed twice.
+- **Fuel line on a bill says where the fuel went**: into our tank (the tanker receipt), straight to a customer (a load to sell
+  as tanker sales, with litres left shown and the purchase rate carried for margin), or into the bowser (depot fill, not a
+  counter deduction).
+- **Bowser deliveries are bulk sales**: every delivery gets a bill number, goes on the party's account or the counter, can get
+  an e-way bill, and takes the litres out of the bowser; cancelling the sale gives them back. "Tanker sales" is now
+  "Bulk sales" (depot loads + bowser).
+- Warehouse shows fuel too: tank stock (today's book / dip) and litres in each bowser.
+
 ## 4.1.0 — Digital receipts reconcile
 
 - Bank & POS reads Axis Bank statements (one Amount column with Debit/Credit) — before, every Axis line was read as money in.

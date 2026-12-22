@@ -47,7 +47,7 @@
       'books.index': [('Overview', url_for('books.index'), 'purchases|warehouse|hand_loans|loyalty|bowser|tanker_sales|bank|reports|payments'),
                       ('Purchase bills', url_for('purchases.index'), 'purchases'), ('Vendors', url_for('purchases.vendors'), 'purchases'),
                       ('Transport receipts', url_for('receipts.index'), 'payments'), ('Warehouse', url_for('store.index'), 'warehouse'),
-                      ('Bowser', url_for('bowser.index'), 'bowser'), ('Tanker sales', url_for('tanker.index'), 'tanker_sales'),
+                      ('Bowser', url_for('bowser.index'), 'bowser'), ('Bulk sales', url_for('tanker.index'), 'tanker_sales|bowser'),
                       ('E-way bills', url_for('tanker.eway'), 'tanker_sales'), ('Bank & POS', url_for('bank.index'), 'bank'),
                       ('Hand loans', url_for('loans.index'), 'hand_loans'), ('Loyalty', url_for('loyalty.index'), 'loyalty'),
                       ('GST & VAT', url_for('taxes.index'), 'reports'), ('Custom reports', url_for('custom.index'), 'reports'),

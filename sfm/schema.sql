@@ -1281,3 +1281,42 @@ WHERE l.match_kind = 'collection' AND l.match_ref ~ '^col:\d{4}-\d{2}-\d{2}:\d+$
   AND NOT EXISTS (SELECT 1 FROM pump.bank_col_links k WHERE k.line_id = l.id);
 UPDATE pump.bank_lines SET match_ref = 'col:' || id
 WHERE match_kind = 'collection' AND match_ref ~ '^col:\d{4}-\d{2}-\d{2}:\d+$';
+
+-- ================================================================ v4.2: one connected stock & fuel chain
+-- lube is warehouse stock too: every lube move happens at a place; Daily Closing lube sales leave the sales counter
+INSERT INTO pump.store_locations (name)
+SELECT 'Sales counter' WHERE NOT EXISTS (SELECT 1 FROM pump.store_locations);
+ALTER TABLE pump.lube_moves ADD COLUMN IF NOT EXISTS location_id INTEGER;
+ALTER TABLE pump.lube_moves ADD COLUMN IF NOT EXISTS transfer_id TEXT;
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'lube_moves_kind_check'
+               AND pg_get_constraintdef(oid) NOT LIKE '%transfer%') THEN
+        ALTER TABLE pump.lube_moves DROP CONSTRAINT lube_moves_kind_check;
+        ALTER TABLE pump.lube_moves ADD CONSTRAINT lube_moves_kind_check
+            CHECK (kind IN ('opening','purchase','sale','return','adjust','transfer'));
+    END IF;
+END $$;
+INSERT INTO pump.settings (key, value)
+SELECT 'lube_counter_location', (SELECT MIN(id) FROM pump.store_locations)::text
+ON CONFLICT (key) DO NOTHING;
+UPDATE pump.lube_moves SET location_id = (SELECT value::int FROM pump.settings WHERE key='lube_counter_location')
+WHERE location_id IS NULL;
+CREATE OR REPLACE FUNCTION pump.lube_default_place() RETURNS trigger AS $$
+BEGIN
+    IF NEW.location_id IS NULL THEN
+        NEW.location_id := (SELECT NULLIF(value,'')::int FROM pump.settings WHERE key='lube_counter_location');
+    END IF;
+    RETURN NEW;
+END; $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS lube_moves_place ON pump.lube_moves;
+CREATE TRIGGER lube_moves_place BEFORE INSERT ON pump.lube_moves FOR EACH ROW EXECUTE FUNCTION pump.lube_default_place();
+
+-- fuel chain: oil company bill → tank (tanker receipt) | bowser | straight to a customer (tanker sale)
+ALTER TABLE pump.purchase_bills ADD COLUMN IF NOT EXISTS receipt_group TEXT;
+ALTER TABLE pump.bowser_moves ADD COLUMN IF NOT EXISTS fill_source TEXT NOT NULL DEFAULT 'nozzle';   -- nozzle | depot
+ALTER TABLE pump.bowser_moves ADD COLUMN IF NOT EXISTS purchase_bill_id INTEGER;
+ALTER TABLE pump.bowser_moves ADD COLUMN IF NOT EXISTS tanker_sale_id INTEGER;
+ALTER TABLE pump.tanker_sales ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'depot';            -- depot | bowser
+ALTER TABLE pump.tanker_sales ADD COLUMN IF NOT EXISTS bowser_id INTEGER REFERENCES pump.bowsers(id);
+ALTER TABLE pump.tanker_sales ADD COLUMN IF NOT EXISTS site TEXT NOT NULL DEFAULT '';
+INSERT INTO pump.settings (key, value) VALUES ('auto_purchase_bill', '1') ON CONFLICT (key) DO NOTHING;

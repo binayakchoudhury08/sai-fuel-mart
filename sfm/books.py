@@ -56,7 +56,8 @@ def counter_lines(cur, d):
         out.append({"group": "Hand loans", "label": f"{label} – {r['name']}", "amount": sign * Decimal(r["amount"]),
                     "link": f"/hand-loans/{r['loan_id']}"})
     cur.execute("""SELECT m.*, b.name FROM bowser_moves m JOIN bowsers b ON b.id=m.bowser_id
-                   WHERE m.business_date=%s AND NOT m.voided AND (m.kind='fill' OR m.counter) ORDER BY m.id""", (d,))
+                   WHERE m.business_date=%s AND NOT m.voided AND ((m.kind='fill' AND m.fill_source='nozzle') OR m.counter)
+                   ORDER BY m.id""", (d,))
     for r in cur.fetchall():
         if r["kind"] == "fill":
             out.append({"group": "Bowser", "label": f"{r['name']} filled {r['litres']} L from the nozzle (not a counter sale)",
@@ -71,7 +72,8 @@ def counter_lines(cur, d):
                     "link": "/loyalty"})
     cur.execute("""SELECT * FROM tanker_sales WHERE business_date=%s AND counter AND NOT voided ORDER BY id""", (d,))
     for r in cur.fetchall():
-        out.append({"group": "Tanker sale", "label": f"Tanker sale {r['bill_no']} – {r['customer']} (cash)",
+        out.append({"group": "Bowser" if r["source"] == "bowser" else "Tanker sale",
+                    "label": f"{'Bowser' if r['source'] == 'bowser' else 'Tanker'} sale {r['bill_no']} – {r['customer']} (cash)",
                     "amount": Decimal(r["amount"]), "link": "/tanker-sales"})
     cur.execute("""SELECT m.*, i.name FROM store_moves m JOIN store_items i ON i.id=m.item_id
                    WHERE m.business_date=%s AND m.counter AND NOT m.voided AND m.kind='sale' ORDER BY m.id""", (d,))
@@ -163,6 +165,69 @@ def store_stock(cur):
         i["value"] = money(Decimal(i["stock"]) * Decimal(i["purchase_rate"]))
         i["low"] = i["active"] and Decimal(i["min_stock"]) > 0 and Decimal(i["stock"]) <= Decimal(i["min_stock"])
     return items
+
+
+def all_stock(cur):
+    """Lube and store items in one list, each with its stock per place. Key: 'l:<id>' for lube, 's:<id>' for store."""
+    out = []
+    for i in store_stock(cur):
+        i["key"], i["type"] = f"s:{i['id']}", "store"
+        out.append(i)
+    cur.execute("""SELECT p.*, COALESCE(SUM(m.qty) FILTER (WHERE NOT m.voided), 0) AS stock
+                   FROM lube_products p LEFT JOIN lube_moves m ON m.product_id=p.id GROUP BY p.id""")
+    lubes = [dict(r) for r in cur.fetchall()]
+    cur.execute("""SELECT product_id, location_id, COALESCE(SUM(qty),0) AS q FROM lube_moves WHERE NOT voided
+                   GROUP BY 1, 2 HAVING SUM(qty) <> 0""")
+    at = {}
+    for r in cur.fetchall():
+        at.setdefault(r["product_id"], {})[r["location_id"]] = Decimal(r["q"])
+    for p in lubes:
+        rate = Decimal(p.get("purchase_rate") or 0) or Decimal(p["sale_rate"] or 0)
+        out.append({"key": f"l:{p['id']}", "type": "lube", "id": p["id"], "name": p["name"], "category": "Lube",
+                    "unit": p["unit"], "stock": Decimal(p["stock"]), "at": at.get(p["id"], {}),
+                    "purchase_rate": Decimal(p.get("purchase_rate") or 0), "sale_rate": Decimal(p["sale_rate"] or 0),
+                    "value": money(Decimal(p["stock"]) * rate), "min_stock": Decimal(p["reorder_level"] or 0),
+                    "low": p["active"] and Decimal(p["reorder_level"] or 0) > 0 and Decimal(p["stock"]) <= Decimal(p["reorder_level"]),
+                    "active": p["active"], "hsn": p.get("hsn", ""), "gst_rate": p.get("gst_rate", 0)})
+    out.sort(key=lambda i: (not i["active"], i["category"] != "Lube", i["category"], i["name"].lower()))
+    return out
+
+
+def lube_at(cur, product_id, location_id):
+    cur.execute("SELECT COALESCE(SUM(qty),0) AS q FROM lube_moves WHERE product_id=%s AND location_id=%s AND NOT voided",
+                (product_id, location_id))
+    return Decimal(cur.fetchone()["q"])
+
+
+def counter_place(cur):
+    cur.execute("SELECT value FROM settings WHERE key='lube_counter_location'")
+    r = cur.fetchone()
+    try:
+        return int(r["value"]) if r and r["value"] else None
+    except ValueError:
+        return None
+
+
+def fuel_cost(cur, fuel_code):
+    """Latest purchase rate per litre of a fuel, from the purchase bills (for tanker / bowser margin)."""
+    cur.execute("""SELECT l->>'rate' AS r FROM purchase_bills b, jsonb_array_elements(b.lines) l
+                   WHERE NOT b.voided AND l->>'type'='fuel' AND l->>'ref'=%s ORDER BY b.business_date DESC, b.id DESC LIMIT 1""",
+                (fuel_code,))
+    r = cur.fetchone()
+    return Decimal(r["r"]) if r and r["r"] else ZERO
+
+
+def load_left(cur, bill_id):
+    """Litres of a 'straight to customer' fuel line on a purchase bill not yet sold as tanker sales."""
+    cur.execute("SELECT lines FROM purchase_bills WHERE id=%s AND NOT voided", (bill_id,))
+    b = cur.fetchone()
+    if not b:
+        return ZERO, None
+    direct = [ln for ln in b["lines"] or [] if ln.get("type") == "fuel" and ln.get("dest") == "direct"]
+    total = sum((Decimal(str(ln.get("qty") or 0)) for ln in direct), ZERO)
+    cur.execute("SELECT COALESCE(SUM(litres),0) AS s FROM tanker_sales WHERE purchase_bill_id=%s AND NOT voided AND source='depot'",
+                (bill_id,))
+    return total - Decimal(cur.fetchone()["s"]), (direct[0] if direct else None)
 
 
 def stock_at(cur, item_id, location_id):
@@ -266,3 +331,45 @@ def last_interest_date(cur, party_id):
 # ------------------------------------------------------------------ bank
 def norm(s):
     return " ".join((s or "").lower().replace("/", " ").replace("-", " ").split())
+
+
+# ------------------------------------------------------------------ fuel chain: tanker receipt → purchase bill
+def auto_bill_from_receipt(cur, receipts, user, amount=None):
+    """A tanker receipt entered in Tank Level with its invoice amount becomes the oil company's purchase bill by itself
+    (setting 'auto_purchase_bill', vendor = the first active 'Oil company'). Returns the bill or None."""
+    import json
+    cur.execute("SELECT value FROM settings WHERE key='auto_purchase_bill'")
+    r = cur.fetchone()
+    if r and r["value"] != "1":
+        return None
+    amount = Decimal(amount or 0) or sum((Decimal(x["invoice_amount"] or 0) for x in receipts), ZERO)
+    if amount <= 0:
+        return None
+    cur.execute("SELECT * FROM vendors WHERE active AND kind='Oil company' ORDER BY id LIMIT 1")
+    v = cur.fetchone()
+    if not v:
+        return None
+    inv = receipts[0]["invoice_no"]
+    cur.execute("SELECT 1 FROM purchase_bills WHERE vendor_id=%s AND LOWER(bill_no)=LOWER(%s) AND NOT voided", (v["id"], inv))
+    if cur.fetchone():
+        return None
+    qty_all = sum((Decimal(x["invoice_qty_l"] or 0) or Decimal(x["received_qty_l"]) for x in receipts), ZERO)
+    lines = []
+    for x in receipts:
+        cur.execute("SELECT t.fuel_code, f.name, f.hsn FROM tanks t JOIN fuels f ON f.code=t.fuel_code WHERE t.id=%s", (x["tank_id"],))
+        t = cur.fetchone()
+        q = Decimal(x["invoice_qty_l"] or 0) or Decimal(x["received_qty_l"])
+        part = q2(amount * q / qty_all) if qty_all else amount
+        rate = (part / q).quantize(Decimal("0.0001")) if q else ZERO
+        lines.append({"type": "fuel", "ref": t["fuel_code"], "name": t["name"], "hsn": t["hsn"], "unit": "L", "dest": "tank",
+                      "qty": str(q), "rate": str(rate), "gst_rate": "0", "taxable": str(part), "tax": "0", "total": str(part)})
+    d = receipts[0]["business_date"]
+    cur.execute("""INSERT INTO purchase_bills (vendor_id, business_date, bill_no, due_date, lines, taxable, tax, other, total,
+                                               fuel_receipt_id, receipt_group, remarks, created_by)
+                   VALUES (%s,%s,%s,%s,%s,%s,0,0,%s,%s,%s,%s,%s) RETURNING *""",
+                (v["id"], d, inv, d + timedelta(days=int(v["pay_days"] or 0)), json.dumps(lines), amount, amount,
+                 receipts[0]["id"], receipts[0].get("receipt_group"), "Made from the tanker receipt", user))
+    b = cur.fetchone()
+    cur.execute("""INSERT INTO vendor_txns (vendor_id, business_date, kind, bill_id, credit, reference, remarks, created_by)
+                   VALUES (%s,%s,'bill',%s,%s,%s,'Purchase bill (from tanker receipt)',%s)""", (v["id"], d, b["id"], amount, inv, user))
+    return dict(b, vendor_name=v["name"])

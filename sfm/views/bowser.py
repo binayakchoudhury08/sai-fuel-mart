@@ -32,8 +32,9 @@ def index():
                            WHERE bowser_id=%s AND kind='dip' AND NOT voided AND business_date >= date_trunc('month', CURRENT_DATE)""",
                         (b["id"],))
             b["gain_month"] = Decimal(cur.fetchone()["g"])
-        cur.execute("""SELECT m.*, b.name AS bowser, p.name AS party_name FROM bowser_moves m JOIN bowsers b ON b.id=m.bowser_id
-                       LEFT JOIN parties p ON p.id=m.party_id WHERE m.business_date BETWEEN %s AND %s
+        cur.execute("""SELECT m.*, b.name AS bowser, p.name AS party_name, ts.bill_no FROM bowser_moves m
+                       JOIN bowsers b ON b.id=m.bowser_id LEFT JOIN parties p ON p.id=m.party_id
+                       LEFT JOIN tanker_sales ts ON ts.id=m.tanker_sale_id WHERE m.business_date BETWEEN %s AND %s
                        ORDER BY m.business_date DESC, m.id DESC""", (start, end))
         moves = cur.fetchall()
         cur.execute("SELECT id, name, fuel_code FROM nozzles WHERE active ORDER BY sort, id")
@@ -81,6 +82,16 @@ def move():
         raise UserError("You cannot enter a future date.")
     bid = int_arg("bowser_id")
     u = _user()
+    if kind == "delivery":            # a delivery is a bulk sale: bill, party credit / counter cash, e-way bill
+        from .tanker import create_sale
+        f = request.form.to_dict()
+        f["source"] = "bowser"
+        with db.tx() as cur:
+            claim_form_token(cur)
+            sale = create_sale(cur, f, u)
+        flash(f"Delivered {sale['litres']} L to {sale['customer']}: bill {sale['bill_no']}, {inr(sale['amount'])} "
+              f"({sale['pay_mode']}).", "success")
+        return go_back(url_for("bowser.index"))
     with db.tx() as cur:
         claim_form_token(cur)
         cur.execute("SELECT * FROM bowsers WHERE id=%s AND active FOR UPDATE", (bid,))
@@ -176,6 +187,10 @@ def void(mid):
         m = cur.fetchone()
         if not m or m["voided"]:
             abort(404)
+        if m["tanker_sale_id"]:
+            raise UserError("This delivery is a bulk sale — cancel the sale (its bill) and the bowser entry goes with it.")
+        if m["purchase_bill_id"]:
+            raise UserError("This fill came from a purchase bill. Cancel the bill instead.")
         if m["counter"] or m["kind"] == "fill" or m["party_txn_id"]:
             assert_writable(cur, m["business_date"])
         cur.execute("UPDATE bowser_moves SET voided=TRUE, void_reason=%s, voided_by=%s, voided_at=NOW() WHERE id=%s",

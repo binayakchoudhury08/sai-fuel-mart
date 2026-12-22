@@ -79,13 +79,18 @@ def new_bill():
         receipts = cur.fetchall()
         cur.execute("SELECT code, name, unit, hsn FROM fuels WHERE active ORDER BY sort")
         fl = cur.fetchall()
+        cur.execute("SELECT id, name, fuel_code FROM bowsers WHERE active ORDER BY id")
+        bowsers = cur.fetchall()
+        from ..books import counter_place
+        counter = counter_place(cur)
     catalog = {"lube": [dict(id=r["id"], name=r["name"], unit=r["unit"], rate=float(r["purchase_rate"]),
                              gst=float(r["gst_rate"]), hsn=r["hsn"]) for r in lubes],
                "store": [dict(id=r["id"], name=r["name"], unit=r["unit"], rate=float(r["purchase_rate"]),
                               gst=float(r["gst_rate"]), hsn=r["hsn"]) for r in items],
                "fuel": [dict(id=f["code"], name=f["name"], unit=f["unit"], rate=0, gst=0, hsn=f["hsn"]) for f in fl]}
     return render_template("books/purchase_form.html", vendors=vendors, catalog=catalog, locs=locs, receipts=receipts,
-                           TYPES=PURCHASE_LINE_TYPES, MODES=VENDOR_PAY_MODES, vid=int_arg("vendor", request.args))
+                           TYPES=PURCHASE_LINE_TYPES, MODES=VENDOR_PAY_MODES, vid=int_arg("vendor", request.args),
+                           bowsers=bowsers, counter=counter)
 
 
 def _lines_from_form():
@@ -93,7 +98,7 @@ def _lines_from_form():
     f = request.form
     types, refs, names = f.getlist("l_type"), f.getlist("l_ref"), f.getlist("l_name")
     qtys, rates, gsts = f.getlist("l_qty"), f.getlist("l_rate"), f.getlist("l_gst")
-    hsns, units = f.getlist("l_hsn"), f.getlist("l_unit")
+    hsns, units, dests = f.getlist("l_hsn"), f.getlist("l_unit"), f.getlist("l_dest")
     out = []
     for i, t in enumerate(types):
         q = to_dec(qtys[i] if i < len(qtys) else "", f"Line {i + 1} quantity")
@@ -112,7 +117,10 @@ def _lines_from_form():
             raise UserError(f"Line {i + 1}: choose the {'lube product' if t == 'lube' else 'store item'}.")
         taxable = money(q * r)
         tax = money(taxable * g / Decimal(100))
-        out.append({"type": t, "ref": ref, "name": clean(names[i] if i < len(names) else "", 80),
+        dest = (dests[i] if i < len(dests) else "") if t == "fuel" else ""
+        if t == "fuel" and dest not in ("tank", "direct", "bowser"):
+            dest = "tank"
+        out.append({"type": t, "ref": ref, "dest": dest, "name": clean(names[i] if i < len(names) else "", 80),
                     "hsn": clean(hsns[i] if i < len(hsns) else "", 10), "unit": clean(units[i] if i < len(units) else "", 10),
                     "qty": q, "rate": r, "gst_rate": g, "taxable": taxable, "tax": tax, "total": taxable + tax})
     if not out:
@@ -152,9 +160,23 @@ def save_bill():
             if not cur.fetchone():
                 raise UserError("Choose where the store items are kept.")
         if rid:
-            cur.execute("""SELECT 1 FROM fuel_receipts WHERE id=%s AND NOT voided""", (rid,))
-            if not cur.fetchone():
+            cur.execute("""SELECT receipt_group FROM fuel_receipts WHERE id=%s AND NOT voided""", (rid,))
+            rr = cur.fetchone()
+            if not rr:
                 raise UserError("That tanker receipt is not available.")
+            cur.execute("SELECT bill_no FROM purchase_bills WHERE fuel_receipt_id=%s AND NOT voided", (rid,))
+            x = cur.fetchone()
+            if x:
+                raise UserError(f"That tanker receipt already has purchase bill {x['bill_no']}.")
+        if any(ln["type"] == "fuel" and ln["dest"] == "tank" for ln in lines) and not rid:
+            raise UserError("Choose the tanker receipt this fuel went into (enter the receipt in Tank Level first — "
+                            "with the invoice amount it makes this bill by itself).")
+        bw = None
+        if any(ln["type"] == "fuel" and ln["dest"] == "bowser" for ln in lines):
+            cur.execute("SELECT * FROM bowsers WHERE id=%s AND active FOR UPDATE", (int_arg("bowser_id"),))
+            bw = cur.fetchone()
+            if not bw:
+                raise UserError("Choose the bowser the fuel went into.")
         taxable = sum((ln["taxable"] for ln in lines), ZERO)
         tax = sum((ln["tax"] for ln in lines), ZERO)
         total = money(taxable + tax + other)
@@ -163,10 +185,10 @@ def save_bill():
         due = d + timedelta(days=int(v["pay_days"] or 0))
         jl = [{k: (str(x) if isinstance(x, Decimal) else x) for k, x in ln.items()} for ln in lines]
         cur.execute("""INSERT INTO purchase_bills (vendor_id, business_date, bill_no, due_date, lines, taxable, tax, other,
-                                                   total, igst, fuel_receipt_id, remarks, created_by)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                                                   total, igst, fuel_receipt_id, receipt_group, remarks, created_by)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                     (vid, d, bill_no, due, json.dumps(jl), taxable, tax, other, total, igst, rid,
-                     clean(request.form.get("remarks"), 200), _user()))
+                     rr["receipt_group"] if rid else None, clean(request.form.get("remarks"), 200), _user()))
         b = cur.fetchone()
         cur.execute("""INSERT INTO vendor_txns (vendor_id, business_date, kind, bill_id, credit, reference, remarks, created_by)
                        VALUES (%s,%s,'bill',%s,%s,%s,%s,%s)""", (vid, d, b["id"], total, bill_no, "Purchase bill", _user()))
@@ -178,9 +200,10 @@ def save_bill():
                     raise UserError("A lube product on this bill no longer exists.")
                 assert_writable(cur, d)
                 cur.execute("""INSERT INTO lube_moves (product_id, business_date, kind, qty, rate, amount, remarks,
-                                                       purchase_bill_id, created_by)
-                               VALUES (%s,%s,'purchase',%s,%s,%s,%s,%s,%s)""",
-                            (pid, d, ln["qty"], ln["rate"], ln["taxable"], f"Bill {bill_no} – {v['name']}", b["id"], _user()))
+                                                       purchase_bill_id, location_id, created_by)
+                               VALUES (%s,%s,'purchase',%s,%s,%s,%s,%s,%s,%s)""",
+                            (pid, d, ln["qty"], ln["rate"], ln["taxable"], f"Bill {bill_no} – {v['name']}", b["id"],
+                             loc or None, _user()))
                 cur.execute("UPDATE lube_products SET purchase_rate=%s WHERE id=%s", (ln["rate"], pid))
             elif ln["type"] == "store":
                 iid = int(ln["ref"])
@@ -192,6 +215,15 @@ def save_bill():
                                VALUES (%s,%s,%s,'purchase',%s,%s,%s,%s,%s,%s)""",
                             (iid, loc, d, ln["qty"], ln["rate"], ln["taxable"], b["id"], f"Bill {bill_no} – {v['name']}", _user()))
                 cur.execute("UPDATE store_items SET purchase_rate=%s WHERE id=%s", (ln["rate"], iid))
+            elif ln["type"] == "fuel" and ln["dest"] == "bowser":
+                from ..books import bowser_book
+                have = bowser_book(cur, bw["id"])
+                if bw["capacity_l"] and have + ln["qty"] > Decimal(bw["capacity_l"]) * Decimal("1.02"):
+                    raise UserError(f"{bw['name']} holds {bw['capacity_l']} L and already has {have} L.")
+                cur.execute("""INSERT INTO bowser_moves (bowser_id, business_date, kind, litres, rate, amount, fill_source,
+                                                         purchase_bill_id, remarks, created_by)
+                               VALUES (%s,%s,'fill',%s,%s,%s,'depot',%s,%s,%s)""",
+                            (bw["id"], d, ln["qty"], ln["rate"], ln["taxable"], b["id"], f"From depot – bill {bill_no}", _user()))
         if paid > 0:
             _post_payment(cur, v, d, paid, mode, ref or bill_no, f"Paid with bill {bill_no}", b["id"])
         audit(cur, "create", "purchase_bill", b["id"], f"Purchase bill {bill_no} from {v['name']} {inr(total)}"
@@ -219,8 +251,15 @@ def bill(bid):
                            WHERE r.id=%s""", (b["fuel_receipt_id"],))
             rec = cur.fetchone()
         due = [x for x in bills_due(cur, b["vendor_id"]) if x["id"] == bid]
+        cur.execute("SELECT id, bill_no, customer, litres, source FROM tanker_sales WHERE purchase_bill_id=%s AND NOT voided", (bid,))
+        sales = cur.fetchall()
+        cur.execute("""SELECT m.*, w.name FROM bowser_moves m JOIN bowsers w ON w.id=m.bowser_id
+                       WHERE m.purchase_bill_id=%s AND NOT m.voided""", (bid,))
+        fills = cur.fetchall()
+        from ..books import load_left
+        left, _ = load_left(cur, bid)
     return render_template("books/purchase_bill.html", b=b, txns=txns, rec=rec, due=due[0]["due"] if due else ZERO,
-                           TYPES=PURCHASE_LINE_TYPES, MODES=VENDOR_PAY_MODES)
+                           TYPES=PURCHASE_LINE_TYPES, MODES=VENDOR_PAY_MODES, sales=sales, fills=fills, left=left)
 
 
 @bp.route("/purchases/<int:bid>/void", methods=["POST"])
@@ -237,20 +276,26 @@ def void_bill(bid):
         if not b or b["voided"]:
             abort(404)
         u = _user()
-        for ln in b["lines"] or []:
-            q = Decimal(str(ln.get("qty") or 0))
-            if ln.get("type") == "lube" and str(ln.get("ref", "")).isdigit():
-                cur.execute("SELECT name, COALESCE((SELECT SUM(qty) FROM lube_moves WHERE product_id=p.id AND NOT voided),0) AS s "
-                            "FROM lube_products p WHERE id=%s", (int(ln["ref"]),))
-            elif ln.get("type") == "store" and str(ln.get("ref", "")).isdigit():
-                cur.execute("SELECT name, COALESCE((SELECT SUM(qty) FROM store_moves WHERE item_id=i.id AND NOT voided),0) AS s "
-                            "FROM store_items i WHERE id=%s", (int(ln["ref"]),))
-            else:
-                continue
-            r = cur.fetchone()
-            if r and Decimal(r["s"]) - q < 0 and not request.form.get("force"):
-                raise UserError(f"{r['name']}: only {r['s']} left, so the {q} on this bill can't be taken back out "
-                                f"(some was already sold or used). Correct the stock first.")
+        cur.execute("SELECT bill_no FROM tanker_sales WHERE purchase_bill_id=%s AND NOT voided", (bid,))
+        ts = [r["bill_no"] for r in cur.fetchall()]
+        if ts:
+            raise UserError("Fuel of this bill is sold in tanker sale " + ", ".join(ts) + ". Cancel those first.")
+        # its stock must still be on the shelf where the bill put it
+        cur.execute("""SELECT p.name, m.qty, (SELECT COALESCE(SUM(x.qty),0) FROM lube_moves x WHERE x.product_id=m.product_id
+                              AND x.location_id IS NOT DISTINCT FROM m.location_id AND NOT x.voided) AS have, l.name AS place
+                       FROM lube_moves m JOIN lube_products p ON p.id=m.product_id LEFT JOIN store_locations l ON l.id=m.location_id
+                       WHERE m.purchase_bill_id=%s AND NOT m.voided
+                       UNION ALL
+                       SELECT i.name, m.qty, (SELECT COALESCE(SUM(x.qty),0) FROM store_moves x WHERE x.item_id=m.item_id
+                              AND x.location_id=m.location_id AND NOT x.voided), l.name
+                       FROM store_moves m JOIN store_items i ON i.id=m.item_id JOIN store_locations l ON l.id=m.location_id
+                       WHERE m.purchase_bill_id=%s AND NOT m.voided""", (bid, bid))
+        for r in cur.fetchall():
+            if Decimal(r["have"]) - Decimal(r["qty"]) < 0:
+                raise UserError(f"{r['name']}: only {r['have']} left at {r['place'] or 'its place'}, so the {r['qty']} on this "
+                                f"bill can't be taken back out (some was sold, used or moved). Correct the stock first.")
+        cur.execute("""SELECT w.name, m.litres FROM bowser_moves m JOIN bowsers w ON w.id=m.bowser_id
+                       WHERE m.purchase_bill_id=%s AND NOT m.voided""", (bid,))
         cur.execute("""UPDATE purchase_bills SET voided=TRUE, void_reason=%s, voided_by=%s, voided_at=NOW() WHERE id=%s""",
                     (reason, u, bid))
         cur.execute("""UPDATE vendor_txns SET voided=TRUE, void_reason=%s, voided_by=%s, voided_at=NOW()
@@ -258,6 +303,8 @@ def void_bill(bid):
         cur.execute("""UPDATE lube_moves SET voided=TRUE, void_reason=%s, voided_by=%s, voided_at=NOW()
                        WHERE purchase_bill_id=%s AND NOT voided""", (f"Bill cancelled: {reason}", u, bid))
         cur.execute("""UPDATE store_moves SET voided=TRUE, void_reason=%s, voided_by=%s, voided_at=NOW()
+                       WHERE purchase_bill_id=%s AND NOT voided""", (f"Bill cancelled: {reason}", u, bid))
+        cur.execute("""UPDATE bowser_moves SET voided=TRUE, void_reason=%s, voided_by=%s, voided_at=NOW()
                        WHERE purchase_bill_id=%s AND NOT voided""", (f"Bill cancelled: {reason}", u, bid))
         audit(cur, "void", "purchase_bill", bid, f"Cancelled purchase bill {b['bill_no']}: {reason}", before=b,
               business_date=b["business_date"])

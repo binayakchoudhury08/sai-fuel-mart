@@ -11,10 +11,13 @@
 
 <div class="split">
 <section class="section" style="--sc:var(--c-accounts)"><header><h2>Lines</h2></header><div class="body flush tablewrap"><table><thead><tr><th>Type</th><th>Item</th><th>HSN</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">GST %</th><th class="num">Taxable</th><th class="num">GST</th><th class="num">Total</th></tr></thead><tbody>
-{% for ln in b.lines %}<tr><td><span class="chip">{{ TYPES.get(ln.type, ln.type) }}</span></td><td>{{ ln.name }}</td><td>{{ ln.hsn }}</td><td class="num">{{ ln.qty }} {{ ln.unit }}</td><td class="num">{{ ln.rate }}</td><td class="num">{{ ln.gst_rate }}</td><td class="num">{{ ln.taxable }}</td><td class="num">{{ ln.tax }}</td><td class="num"><b>{{ ln.total }}</b></td></tr>{% endfor %}
+{% for ln in b.lines %}<tr><td><span class="chip">{{ TYPES.get(ln.type, ln.type) }}</span>{% if ln.dest %}<br><small>{{ {'tank':'→ our tank','direct':'→ straight to customer','bowser':'→ bowser'}[ln.dest] }}</small>{% endif %}</td><td>{{ ln.name }}</td><td>{{ ln.hsn }}</td><td class="num">{{ ln.qty }} {{ ln.unit }}</td><td class="num">{{ ln.rate }}</td><td class="num">{{ ln.gst_rate }}</td><td class="num">{{ ln.taxable }}</td><td class="num">{{ ln.tax }}</td><td class="num"><b>{{ ln.total }}</b></td></tr>{% endfor %}
 {% if b.other %}<tr><td colspan="8">Freight / round off</td><td class="num">{{ b.other|inr }}</td></tr>{% endif %}
 <tr><td colspan="6"><b>Total</b></td><td class="num"><b>{{ b.taxable|inr }}</b></td><td class="num"><b>{{ b.tax|inr }}</b></td><td class="num"><b>{{ b.total|inr }}</b></td></tr></tbody></table></div>
 {% if b.remarks %}<div class="body"><small>{{ b.remarks }}</small></div>{% endif %}
+{% if fills %}<div class="body"><p class="hint" style="margin:0">🚚 Filled into {% for f in fills %}{{ f.name }} {{ f.litres|qty }} L{{ ', ' if not loop.last }}{% endfor %} — <a href="{{ url_for('bowser.index') }}">Bowser</a>.</p></div>{% endif %}
+{% if sales or left > 0 %}<div class="body"><p class="hint" style="margin:0">⛟ Sold straight to customers: {% for x in sales %}<a href="{{ url_for('tanker.sale', sid=x.id) }}">{{ x.bill_no }}</a> {{ x.customer }} {{ x.litres|qty }} L{{ ', ' if not loop.last }}{% else %}nothing yet{% endfor %}.
+{% if left > 0 and not b.voided %}<b>{{ left|qty }} L of this load still to sell.</b> <a class="btn small" href="{{ url_for('tanker.new', bill=b.id) }}">Sell this load</a>{% endif %}</p></div>{% endif %}
 {% if rec %}<div class="body"><p class="hint" style="margin:0">⛽ Paid for the tanker receipt of {{ rec.business_date|d }}: {{ rec.received_qty_l|qty }} L {{ rec.fuel_code }} into {{ rec.tank }} (invoice {{ rec.invoice_no or '—' }}, invoice qty {{ rec.invoice_qty_l|qty }} L).</p></div>{% endif %}
 </section>
 
