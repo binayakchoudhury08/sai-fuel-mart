@@ -1299,8 +1299,15 @@ END $$;
 INSERT INTO pump.settings (key, value)
 SELECT 'lube_counter_location', (SELECT MIN(id) FROM pump.store_locations)::text
 ON CONFLICT (key) DO NOTHING;
-UPDATE pump.lube_moves SET location_id = (SELECT value::int FROM pump.settings WHERE key='lube_counter_location')
-WHERE location_id IS NULL;
+-- backfill old rows without tripping the locked-day guard (only the place is filled in; nothing else changes)
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM pump.lube_moves WHERE location_id IS NULL) THEN
+        ALTER TABLE pump.lube_moves DISABLE TRIGGER lube_moves_lockguard;
+        UPDATE pump.lube_moves SET location_id = (SELECT value::int FROM pump.settings WHERE key='lube_counter_location')
+        WHERE location_id IS NULL;
+        ALTER TABLE pump.lube_moves ENABLE TRIGGER lube_moves_lockguard;
+    END IF;
+END $$;
 CREATE OR REPLACE FUNCTION pump.lube_default_place() RETURNS trigger AS $$
 BEGIN
     IF NEW.location_id IS NULL THEN

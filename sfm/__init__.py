@@ -12,7 +12,7 @@ from .security import (DuplicateSubmit, ROLE_LABEL, can, check_csrf, csrf_token,
 from .util import UserError, fmt_date, inr, qty, today
 
 log = logging.getLogger("sfm")
-VERSION = "4.2.0"
+VERSION = "4.2.1"
 
 
 def _secret_key():
@@ -61,6 +61,7 @@ def create_app():
             db.ensure_schema()
         except Exception as e:  # keep the app up so the error page can explain
             log.exception("Schema setup failed: %s", e)
+            app.config["SCHEMA_ERROR"] = str(e).strip().splitlines()[0][:300] if str(e).strip() else type(e).__name__
 
     from .views import admin, auth, day, main, messages, parties, lube, proofs, reports, staff, tanks, transport
     from .views import wa as wa_views
@@ -298,6 +299,10 @@ def create_app():
         if friendly and request.method == "POST":
             flash(friendly, "error")
             return back()
+        if app.config.get("SCHEMA_ERROR"):
+            return render_template("error.html", code=503, title="Database update did not finish",
+                                   message="The new version could not update the database: "
+                                           + app.config["SCHEMA_ERROR"] + ". Your data is safe; tell BR LABS."), 503
         return render_template("error.html", code=503,
                                title="Database not reachable",
                                message="The database did not respond. Check your internet and try "

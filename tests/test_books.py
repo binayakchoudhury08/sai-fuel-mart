@@ -512,5 +512,16 @@ for url, code in [("/loyalty", 200), ("/bowser", 200), ("/receipts", 200), ("/bo
     r = op.get(url)
     check(r.status_code == code, f"operator GET {url} → {r.status_code} (want {code})")
 
+print("Upgrade on a database with locked days")
+sql("UPDATE pump.days SET status='locked' WHERE business_date IN (SELECT business_date FROM pump.lube_moves)")
+sql("ALTER TABLE pump.lube_moves DISABLE TRIGGER lube_moves_lockguard; UPDATE pump.lube_moves SET location_id=NULL; "
+    "ALTER TABLE pump.lube_moves ENABLE TRIGGER lube_moves_lockguard; UPDATE pump.settings SET value='old' WHERE key='schema_version'")
+from sfm import db as _db  # noqa
+try:
+    _db.ensure_schema()
+    check(one("SELECT COUNT(*) FROM pump.lube_moves WHERE location_id IS NULL") == 0, "schema upgrade works with locked days")
+except Exception as e:
+    check(False, f"schema upgrade works with locked days ({e})")
+
 print("\nFAILED:\n" + "\n".join(FAILS) if FAILS else "\nALL OK")
 sys.exit(1 if FAILS else 0)
