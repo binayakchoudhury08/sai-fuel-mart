@@ -1053,10 +1053,6 @@ body{background:#F5F7FB}
 @media (max-width:600px){.stats{grid-template-columns:1fr 1fr;gap:10px}.stats > div{padding:12px 12px 12px 54px}.stats > div::before{left:10px;width:34px;height:34px;margin-top:-17px;background-size:17px}.stats b{font-size:1.25rem}}
 
 /* dashboard KPI cards: icon tile on the left, soft tint */
-.kpi.k2{padding:16px 18px 10px 74px;background:linear-gradient(180deg,color-mix(in srgb,var(--mc) 8%,#fff) 0%,#fff 75%)}
-.k2 .glyph{left:18px;right:auto;top:18px;width:44px;height:44px;border-radius:12px;font-size:1.1rem;color:var(--mc);background:color-mix(in srgb,var(--mc) 15%,#fff)}
-.k2 > div > span:first-child{padding-right:0}
-.k2 .spark{width:calc(100% + 56px);margin-left:-56px}
 .fh-kpi{padding:16px 16px 14px 70px!important;background:linear-gradient(180deg,color-mix(in srgb,var(--k) 8%,#fff),#fff 80%)!important;border-radius:14px!important}
 .fh-kpi::after{display:none}
 .fh-kpi small{text-transform:none!important;letter-spacing:0!important;font-weight:600;font-size:.82rem!important;color:#53627F!important}
@@ -1152,8 +1148,7 @@ tbody tr:hover td{background:#F5F8FF}
 body.dark .a2-card{background:#0F1A33;border-color:#1F2B47}
 body.dark .tchip,body.dark .topbar .bell{background:#0F1A33;border-color:#1F2B47;color:var(--ink)}
 body.dark .stats > div{background:#0F1A33!important;border-color:#1F2B47!important}
-body.dark .kpi.k2,body.dark .fh-kpi{background:#0F1A33!important}
-.k2 .glyph svg{width:21px;height:21px}
+body.dark .fh-kpi{background:#0F1A33!important}
 .topbar .title{font:700 1.02rem var(--font);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pagehead .grow:not(:has(.modicon)){flex-direction:column;align-items:flex-start;gap:2px}
 .hubcard{background:#fff;border:1px solid var(--line);box-shadow:var(--shadow-1);padding:18px 18px 16px;border-radius:14px}
@@ -1164,10 +1159,6 @@ body.dark .kpi.k2,body.dark .fh-kpi{background:#0F1A33!important}
 .hico2 svg{width:20px;height:20px}
 body.dark .hubcard{background:#0F1A33;border-color:#1F2B47}
 @media (max-width:600px){
-  .kpi.k2{padding:14px 14px 8px}
-  .k2 .glyph{position:static;width:34px;height:34px;border-radius:10px;margin-bottom:6px}
-  .k2 .glyph svg{width:17px;height:17px}
-  .k2 .spark{width:100%;margin-left:0}
 }
 .topbar .title{flex:0 0 auto}.tsearch{min-width:0}
 
