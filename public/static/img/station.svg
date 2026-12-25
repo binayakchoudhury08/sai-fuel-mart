@@ -18,11 +18,11 @@
   <g transform="translate(560 300)">
     <rect x="0" y="0" width="92" height="150" rx="10" fill="#F7F9FE"/><rect x="0" y="0" width="92" height="22" rx="10" fill="#1D5BEB"/><rect x="0" y="20" width="92" height="5" fill="#E11D2E"/>
     <rect x="12" y="36" width="68" height="46" rx="5" fill="#0A1A3F"/>
-    <text x="18" y="54" font-family="Barlow Condensed,Arial" font-size="10" fill="#7FA6E8">LITRES</text>
-    <text x="74" y="54" text-anchor="end" font-family="Barlow Condensed,Arial" font-weight="700" font-size="14" fill="#5EF0B4">0.00</text>
-    <text x="18" y="74" font-family="Barlow Condensed,Arial" font-size="10" fill="#7FA6E8">₹</text>
-    <text x="74" y="74" text-anchor="end" font-family="Barlow Condensed,Arial" font-weight="700" font-size="14" fill="#FFC857">0.00</text>
-    <rect x="12" y="92" width="68" height="16" rx="4" fill="#16A34A"/><text x="46" y="104" text-anchor="middle" font-family="Barlow,Arial" font-weight="700" font-size="10" fill="#fff">HSD</text>
+    
+    
+    
+    
+    <rect x="12" y="92" width="68" height="16" rx="4" fill="#16A34A"/>
     <rect x="-6" y="146" width="104" height="8" rx="3" fill="#0A1A3F" opacity=".6"/>
   </g>
   <!-- car (side view) -->

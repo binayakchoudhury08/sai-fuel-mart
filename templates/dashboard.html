@@ -36,9 +36,15 @@
 </svg>{%- endmacro %}
 
 {% set hour = now.hour %}
-<div class="pagehead"><div class="grow"><div><h1>Station overview</h1><p>{{ 'Good morning' if hour < 12 else ('Good afternoon' if hour < 17 else 'Good evening') }}, {{ (user.full_name or user.username).split(' ')[0] }} · {{ now.strftime('%A, %d %B %Y') }}</p></div></div>
-  {% if can('transport_enter') %}<a class="btn secondary" href="{{ url_for('transport.index') }}#entry">+ Credit slip</a>{% endif %}
-  {% if can('closing_enter') %}<a class="btn" href="{{ url_for('day.day_view', d=today.isoformat()) }}">Daily closing</a>{% endif %}</div>
+<section class="hero d-hero photo dhero" style="background-image:linear-gradient(90deg,rgba(5,14,38,.9) 0%,rgba(5,14,38,.55) 50%,rgba(5,14,38,.15) 100%),url('{{ url_for('main.banner') if wx.photo else photo('nozzles', 1400) }}'),url('/static/img/station.svg')">
+  <div class="copy"><h1>{{ 'Good Morning' if hour < 12 else ('Good Afternoon' if hour < 17 else 'Good Evening') }},<br>{{ (user.full_name or user.username).split(' ')[0] }} 👋</h1>
+    <p class="tag">Here’s what’s happening at your station today.</p>
+    <div class="btnrow" style="margin-top:16px">{% if can('closing_enter') %}<a class="btn" href="{{ url_for('day.day_view', d=today.isoformat()) }}">Daily closing</a>{% endif %}
+      {% if can('transport_enter') %}<a class="btn secondary" href="{{ url_for('transport.index') }}#entry">+ Credit slip</a>{% endif %}</div></div>
+  <div class="weather" data-weather data-lat="{{ wx.lat }}" data-lng="{{ wx.lng }}">
+    <div class="wrow"><span class="wicon" data-wicon>⛅</span><b data-temp>{{ '—°C' if wx.lat else now.strftime('%I:%M %p') }}</b></div>
+    <small data-sky>{{ 'Loading…' if wx.lat else now.strftime('%A') }}</small>{% if wx.place %}<small>📍 {{ wx.place }}</small>{% endif %}</div>
+</section>
 
 {% macro trendchip(p) -%}{% if p is not none %}{{ ('↑ ' if p >= 0 else '↓ ') ~ (p|abs) ~ '%' }}{% endif %}{%- endmacro %}
 {% set act_n = nozzle_cards|selectattr('active')|list|length %}
