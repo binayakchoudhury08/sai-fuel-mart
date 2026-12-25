@@ -52,7 +52,7 @@
                       ('Hand loans', url_for('loans.index'), 'hand_loans'), ('Loyalty', url_for('loyalty.index'), 'loyalty'),
                       ('GST & VAT', url_for('taxes.index'), 'reports'), ('Custom reports', url_for('custom.index'), 'reports'),
                       ('SMS & e-mail', url_for('notify.index'), 'notify')] } %}
-    <div class="railgroup">{{ 'Console' if fleet_console else 'Main menu' }}</div>
+    {% if fleet_console %}<div class="railgroup">Console</div>{% endif %}
     {% if fleet_console and user and (user.fleet_pump_id or user.fleet_owner_id) %}
       <a class="nav" href="{{ url_for('fleet.my') }}" aria-current="page"><span class="ico"><svg><use href="#i-station"/></svg></span><span class="lbl">{{ 'My pumps' if user.fleet_owner_id else 'My pump' }}</span></a>
       <a class="nav" href="{{ url_for('auth.change_password') }}"><span class="ico"><svg><use href="#i-lock"/></svg></span><span class="lbl">Change password</span></a>
@@ -65,30 +65,28 @@
       <a class="nav" href="{{ url_for('auth.users') }}" {% if ep.startswith('auth.') %}aria-current="page"{% endif %}><span class="ico"><svg><use href="#i-users"/></svg></span><span class="lbl">Users</span></a>
     {% else %}
     {% set SETTINGS_EPS = ('admin.settings','auth.users','admin.permissions','admin.access','main.automation','admin.storage','messages.history','fleet.') %}
-    {% for e, icon, label, desc, color, perm, match in M.MODULES if allowed(perm)|trim != '' and ep_on(e) %}
-      {% if e in SUB %}
-      {% set here_ = ep.startswith(match) or (e == 'admin.settings' and ep.startswith(SETTINGS_EPS)) %}
-      <details class="subnav" {% if here_ %}open{% endif %}>
-        <summary class="nav" {% if here_ %}aria-current="page"{% endif %}><span class="ico"><svg><use href="#i-{{ icon }}"/></svg></span><span class="lbl">{{ label }}</span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
-        {% for sl, href, sp in SUB[e] if allowed(sp)|trim != '' %}<a class="nav sub" href="{{ href }}"><span class="lbl">{{ sl }}</span></a>{% endfor %}
-      </details>
-      {% else %}
-      <a class="nav" href="{{ url_for(e) }}" {% if ep.startswith(match) and not (match == 'reports.' and ep == 'reports.digital') %}aria-current="page"{% endif %}><span class="ico"><svg><use href="#i-{{ icon }}"/></svg></span><span class="lbl">{{ label }}</span></a>
-      {% endif %}
+    {% set BYEP = {} %}{% for m in (M.MODULES + M.EXTRA) %}{% set _ = BYEP.update({m[0]: m}) %}{% endfor %}
+    {% for gname, eps in M.GROUPS %}
+      {% set items = [] %}{% for e in eps %}{% if e in BYEP and allowed(BYEP[e][5])|trim != '' and ep_on(e) %}{% set _ = items.append(BYEP[e]) %}{% endif %}{% endfor %}
+      {% if items %}<div class="railgroup">{{ gname }}</div>
+      {% for e, icon, label, desc, color, perm, match in items %}
+        {% if e in SUB %}
+        {% set here_ = ep.startswith(match) or (e == 'admin.settings' and ep.startswith(SETTINGS_EPS)) %}
+        <details class="subnav" {% if here_ %}open{% endif %}>
+          <summary class="nav" {% if here_ %}aria-current="page"{% endif %}><span class="ico"><svg><use href="#i-{{ icon }}"/></svg></span><span class="lbl">{{ label }}</span><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></summary>
+          {% for sl, href, sp in SUB[e] if allowed(sp)|trim != '' %}<a class="nav sub" href="{{ href }}"><span class="lbl">{{ sl }}</span></a>{% endfor %}
+        </details>
+        {% else %}
+        <a class="nav" href="{{ url_for(e) }}" {% if ep.startswith(match) and not (match == 'reports.' and ep in ('reports.digital','reports.insights')) %}aria-current="page"{% endif %}><span class="ico"><svg><use href="#i-{{ icon }}"/></svg></span><span class="lbl">{{ label }}</span>{% if e == 'main.alerts' and alert_count() %}<span class="navcount">{{ alert_count() }}</span>{% endif %}</a>
+        {% endif %}
+      {% endfor %}{% endif %}
     {% endfor %}
-    <div class="railgroup">More</div>
-    <details class="morenav" {% for e, icon, label, desc, color, perm, match in M.EXTRA %}{% if ep.startswith(match) %}open{% endif %}{% endfor %}>
-      <summary class="nav"><span class="ico"><svg><use href="#i-menu"/></svg></span><span class="lbl">Management</span></summary>
-      {% for e, icon, label, desc, color, perm, match in M.EXTRA if allowed(perm)|trim != '' and ep_on(e) %}
-        <a class="nav sub" href="{{ url_for(e) }}" {% if ep.startswith(match) %}aria-current="page"{% endif %}><span class="ico"><svg><use href="#i-{{ icon }}"/></svg></span><span class="lbl">{{ label }}</span></a>
-      {% endfor %}
-    </details>
     {% endif %}
-    {% if fleet_console %}<div class="stationcard"><div class="sc-photo" style="background-image:url('{{ photo('night', 520) }}')"></div>
+    {% if fleet_console %}<div class="stationcard"><div class="sc-photo" style="background-image:url('{{ photo('night', 520) }}'),url('/static/img/station.svg')"></div>
       <div class="sc-body"><b>BR LABS</b><span class="online">● Console</span><small>FleetPump {{ VERSION }}</small></div></div>{% endif %}
     {% if not fleet_console %}<div class="stationcard">
       <div class="sc-head">{{ logo(30) }}<span><b>{{ station_name }}</b><small>{{ brand_tagline() }}</small></span></div>
-      <div class="sc-photo" style="background-image:url('{{ url_for('main.banner') if banner_set() else photo('nozzles', 520) }}')"></div>
+      <div class="sc-photo" style="background-image:url('{{ url_for('main.banner') if banner_set() else photo('nozzles', 520) }}'),url('/static/img/station.svg')"></div>
       <div class="sc-body"><b>Station Status</b><span class="online">● Online</span>
         <small>Last updated</small><small class="when">{{ now.strftime('%d %b %Y') }} &nbsp;{{ now.strftime('%I:%M %p') }}</small></div>
     </div>{% endif %}

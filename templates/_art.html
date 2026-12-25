@@ -1,0 +1,68 @@
+{# Built-in artwork (no internet needed): storage tank, lube bottle, KPI card, mini bars. #}
+{% set FUELC = {'MS':'#F59E0B','HSD':'#16A34A','CNG':'#0EA5E9','XP':'#2563EB','POWER':'#2563EB'} %}
+
+{# Horizontal underground/overground storage tank with the liquid at pct %. #}
+{% macro tankart(code, pct, big, small, uid) -%}
+{% set c = FUELC.get(code, '#1E4FD8') %}{% set p = [[(pct or 0)|float, 0]|max, 100]|min %}{% set top = 26 + 104 * (1 - p / 100) %}
+<svg class="tankart" viewBox="0 0 320 172" role="img" aria-label="{{ big }} {{ small }}">
+  <defs>
+    <linearGradient id="tb{{ uid }}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDFEFF"/><stop offset=".45" stop-color="#E3E8F0"/><stop offset="1" stop-color="#AAB5C6"/></linearGradient>
+    <linearGradient id="tl{{ uid }}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{{ c }}" stop-opacity=".78"/><stop offset="1" stop-color="{{ c }}"/></linearGradient>
+    <linearGradient id="ts{{ uid }}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <clipPath id="tc{{ uid }}"><rect x="22" y="26" width="276" height="104" rx="52"/></clipPath>
+  </defs>
+  <ellipse cx="160" cy="158" rx="140" ry="8" fill="#0F172A" opacity=".10"/>
+  <g fill="#7C8799"><rect x="62" y="124" width="12" height="32" rx="2"/><rect x="246" y="124" width="12" height="32" rx="2"/><rect x="52" y="152" width="32" height="5" rx="2"/><rect x="236" y="152" width="32" height="5" rx="2"/></g>
+  <rect x="22" y="26" width="276" height="104" rx="52" fill="url(#tb{{ uid }})" stroke="#9AA6B8" stroke-width="2"/>
+  <g clip-path="url(#tc{{ uid }})">
+    <rect x="18" y="{{ top|round(1) }}" width="290" height="{{ (134 - top)|round(1) }}" fill="url(#tl{{ uid }})"/>
+    {% if p > 2 and p < 99 %}<path class="tankwave" d="M0 {{ top|round(1) }} q20 -5 40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 t40 0 v6 H0z" fill="{{ c }}" opacity=".55"/>{% endif %}
+    <rect x="22" y="30" width="276" height="34" rx="17" fill="url(#ts{{ uid }})"/>
+  </g>
+  <g stroke="#9AA6B8" stroke-width="1.5" fill="none" opacity=".8"><path d="M92 27v102M228 27v102"/></g>
+  <rect x="146" y="12" width="28" height="15" rx="3" fill="#8D99AB"/><rect x="140" y="8" width="40" height="6" rx="2" fill="#6B7789"/>
+  <g stroke="#7C8799" stroke-width="3" stroke-linecap="round"><path d="M296 20v118M310 20v118"/><path d="M296 38h14M296 60h14M296 82h14M296 104h14M296 126h14"/></g>
+  <text x="160" y="80" text-anchor="middle" class="tk-big {{ 'dark' if p < 45 }}">{{ big }}</text>
+  <text x="160" y="104" text-anchor="middle" class="tk-small {{ 'dark' if p < 25 }}">{{ small }}</text>
+</svg>
+{%- endmacro %}
+
+{# Lube bottle / jug / bucket with the product's short name on the label. #}
+{% macro bottle(name, pack='') -%}
+{% set pal = ['#1E4FD8','#16A34A','#D7262E','#F59E0B','#0E9F9B','#7C4DFF','#0F172A'] %}
+{% set c = pal[(name|length + (name[:1]|lower|replace('a','1')|length)) % 7] %}
+{% set nm = name|upper %}{% set big = ('KG' in (pack|upper)) or ('GREASE' in nm) %}
+{% set word = (name.split(' ')[0])[:7]|upper %}
+<svg class="bottle" viewBox="0 0 48 56" aria-hidden="true">
+  {% if big %}
+  <path d="M8 14h32l-3 36a4 4 0 0 1-4 4H15a4 4 0 0 1-4-4z" fill="{{ c }}"/><rect x="6" y="10" width="36" height="7" rx="2" fill="#E5E7EB" stroke="#9CA3AF"/>
+  <rect x="11" y="24" width="26" height="16" rx="2" fill="#fff"/><text x="24" y="35" text-anchor="middle" font-size="6.5" font-weight="700" fill="{{ c }}" font-family="Barlow,Arial">{{ word }}</text>
+  {% else %}
+  <rect x="19" y="3" width="10" height="7" rx="1.5" fill="#111827"/><path d="M17 10h14v4H17z" fill="#374151"/>
+  <path d="M14 14h20a5 5 0 0 1 5 5v31a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V19a5 5 0 0 1 5-5z" fill="{{ c }}"/>
+  <path d="M34 18h3a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3h-3" fill="none" stroke="{{ c }}" stroke-width="3" opacity=".7"/>
+  <rect x="12" y="24" width="22" height="20" rx="2" fill="#fff"/><rect x="12" y="24" width="22" height="5" fill="{{ c }}" opacity=".25"/>
+  <text x="23" y="38" text-anchor="middle" font-size="6" font-weight="700" fill="{{ c }}" font-family="Barlow,Arial">{{ word }}</text>
+  <path d="M12 16c0 0 2-2 6-2" stroke="#fff" stroke-width="1.5" opacity=".45" fill="none"/>
+  {% endif %}
+</svg>
+{%- endmacro %}
+
+{# KPI card as in the reference: coloured icon tile, label, big number, small line, optional chip #}
+{% macro kcard(icon, color, label, value, sub='', chip='', chipkind='') -%}
+<div class="kc" style="--kc:{{ color }}"><span class="kc-ico"><svg><use href="#i-{{ icon }}"/></svg></span>
+  <div class="kc-t"><span class="kc-l">{{ label }}</span><b class="kc-v">{{ value }}</b>
+  {% if sub or chip %}<span class="kc-s">{% if chip %}<i class="kc-chip {{ chipkind }}">{{ chip }}</i>{% endif %}{{ sub }}</span>{% endif %}</div></div>
+{%- endmacro %}
+
+{# Donut: parts = [(label, value, colour)] #}
+{% macro donut(parts, centre, centre_small, uid) -%}
+{% set tot = (parts|sum(attribute=1)) or 1 %}{% set ns = namespace(off=0) %}
+<svg class="donut2" viewBox="0 0 120 120" role="img" aria-label="{{ centre }} {{ centre_small }}">
+  <circle cx="60" cy="60" r="44" fill="none" stroke="#EEF2F8" stroke-width="18"/>
+  {% for lbl, val, col in parts %}{% set frac = val / tot %}{% if frac > 0 %}
+  <circle cx="60" cy="60" r="44" fill="none" stroke="{{ col }}" stroke-width="18" stroke-dasharray="{{ (frac * 276.46)|round(2) }} 276.46"
+    stroke-dashoffset="{{ (-ns.off * 276.46)|round(2) }}" transform="rotate(-90 60 60)"><title>{{ lbl }}</title></circle>{% set ns.off = ns.off + frac %}{% endif %}{% endfor %}
+  <text x="60" y="58" text-anchor="middle" class="d2-big">{{ centre }}</text><text x="60" y="74" text-anchor="middle" class="d2-small">{{ centre_small }}</text>
+</svg>
+{%- endmacro %}

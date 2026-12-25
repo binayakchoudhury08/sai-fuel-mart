@@ -10,6 +10,24 @@ from ..util import UserError, clean, money, parse_date, to_dec, today
 
 bp = Blueprint("lube", __name__)
 
+CATEGORIES = [("Engine oil", "#1E4FD8"), ("Gear oil", "#0EA5E9"), ("Grease", "#16A34A"), ("Coolant", "#F59E0B"),
+              ("Brake / other fluids", "#E11D74"), ("Others", "#7C4DFF")]
+
+
+def lube_category(name):
+    n = (name or "").lower()
+    if "grease" in n:
+        return "Grease"
+    if "coolant" in n or "antifreeze" in n:
+        return "Coolant"
+    if "gear" in n or "transmission" in n or "atf" in n or "ep 90" in n or "90" in n.split():
+        return "Gear oil"
+    if "brake" in n or "dot" in n.split() or "hydraulic" in n:
+        return "Brake / other fluids"
+    if any(k in n for k in ("w-", "w30", "w40", "w50", "4t", "2t", "engine", "servo", "castrol", "mobil", "shell", "gulf", "hp ", "diesel", "motor")):
+        return "Engine oil"
+    return "Others"
+
 
 @bp.route("/lube")
 @login_required()
@@ -33,9 +51,38 @@ def index():
                        LEFT JOIN party_txns pt ON pt.id=m.party_txn_id LEFT JOIN parties pa ON pa.id=pt.party_id
                        WHERE m.business_date = %s ORDER BY m.id DESC""", (d,))
         moves = cur.fetchall()
+        cur.execute("""SELECT business_date AS d, COALESCE(SUM(amount), 0) AS amt, COALESCE(SUM(-qty), 0) AS q,
+                              COALESCE(SUM(-m.qty * p.purchase_rate) FILTER (WHERE p.purchase_rate > 0), 0) AS cost,
+                              COALESCE(SUM(amount) FILTER (WHERE p.purchase_rate > 0), 0) AS amt_costed
+                       FROM lube_moves m JOIN lube_products p ON p.id=m.product_id
+                       WHERE m.kind='sale' AND NOT m.voided AND m.business_date BETWEEN %s AND %s
+                       GROUP BY business_date""", (d - timedelta(days=6), d))
+        by_day = {r["d"]: r for r in cur.fetchall()}
+        cur.execute("""SELECT m.business_date, NULLIF(m.remarks, '') AS ref, COUNT(DISTINCT m.product_id) AS n_items,
+                              SUM(m.qty) AS qty, SUM(m.qty * COALESCE(NULLIF(p.purchase_rate, 0), p.sale_rate)) AS value
+                       FROM lube_moves m JOIN lube_products p ON p.id=m.product_id
+                       WHERE m.kind='purchase' AND NOT m.voided
+                       GROUP BY m.business_date, NULLIF(m.remarks, '') ORDER BY m.business_date DESC LIMIT 5""")
+        arrivals = cur.fetchall()
     value = sum((Decimal(p["stock"]) * Decimal(p["sale_rate"]) for p in products if p["active"]), Decimal(0))
     low = [p for p in products if p["active"] and Decimal(p["stock"]) <= Decimal(p["reorder_level"])]
+    units = sum((Decimal(p["stock"]) for p in products if p["active"]), Decimal(0))
+    sales7 = []
+    for i in range(6, -1, -1):
+        day = d - timedelta(days=i)
+        r = by_day.get(day)
+        amt = Decimal(r["amt"]) if r else Decimal(0)
+        margin = None
+        if r and r["amt_costed"]:
+            margin = ((Decimal(r["amt_costed"]) - Decimal(r["cost"])) / Decimal(r["amt_costed"]) * 100).quantize(Decimal("0.1"))
+        sales7.append({"d": day, "amt": amt, "margin": margin})
+    cats = {}
+    for p in products:
+        if p["active"]:
+            c = lube_category(p["name"])
+            cats[c] = cats.get(c, Decimal(0)) + max(Decimal(p["stock"]), Decimal(0))
     return render_template("lube/index.html", products=products, moves=moves, value=value, low=low, d=d,
+                           units=units, sales7=sales7, arrivals=arrivals, cats=cats, lube_category=lube_category,
                            prev_day=d - timedelta(days=1), next_day=d + timedelta(days=1) if d < today() else None)
 
 

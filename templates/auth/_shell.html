@@ -3,7 +3,7 @@
 {% macro authpage(tab, pic='nozzles') -%}
 {% set bg = url_for('main.login_photo') if (login_photo and not fleet_console) else photo('night' if fleet_console else pic) %}
 <div class="auth2">
-  <section class="a2-art" style="background-image:linear-gradient(160deg,rgba(6,16,42,.92) 0%,rgba(10,26,63,.72) 45%,rgba(10,26,63,.35) 100%),url('{{ bg }}')">
+  <section class="a2-art" style="background-image:linear-gradient(160deg,rgba(6,16,42,.92) 0%,rgba(10,26,63,.72) 45%,rgba(10,26,63,.35) 100%),url('{{ bg }}'),url('/static/img/station.svg')">
     <a class="a2-brand" href="{{ url_for('auth.login') }}">{{ logo(44) }}<span><b>{{ station_name }}</b><small>{{ 'Petrol pump management, by BR LABS' if fleet_console else 'Station management system' }}</small></span></a>
     <div class="a2-copy">
       {% if fleet_console %}<span class="a2-kicker">FleetPump console</span>

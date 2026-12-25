@@ -243,6 +243,8 @@
     show(a.dataset.show); history.replaceState(null, "", a.getAttribute("href")); });
   var h = (location.hash || "").slice(1), el = h && document.getElementById(h), holder = el && (el.closest("[data-tab]") || el);
   show(holder && holder.dataset.tab ? holder.dataset.tab : links[0].dataset.show);
+  document.addEventListener("click", function(e){ var a = e.target.closest("[data-show-link]"); if (!a) return; e.preventDefault();
+    show(a.dataset.showLink); history.replaceState(null, "", a.getAttribute("href")); window.scrollTo({top: 0, behavior: "smooth"}); });
 })();
 
 /* links to a closed <details id=…> open it */

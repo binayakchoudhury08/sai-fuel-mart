@@ -1,6 +1,7 @@
-{% extends "base.html" %}{% from "_macros.html" import hidden, void with context %}{% from "_tankcard.html" import tankcard %}{% block title %}Tank Level{% endblock %}
+{% extends "base.html" %}{% from "_macros.html" import hidden, void with context %}{% from "_tankcard.html" import tankcard %}{% from "_art.html" import tankart, kcard, FUELC with context %}{% block title %}Fuel inventory{% endblock %}
 {% block content %}
-<div class="pagehead"><span style="flex:1"></span>
+<div class="pagehead"><div class="grow"><div><h1>Fuel inventory</h1><p>Tank levels, stock position, deliveries and dip reconciliation for {{ station_name }}.</p></div></div>
+<a class="btn secondary" href="#receipts" data-show-link="receipts">Record tanker</a>
 <div class="datenav"><a class="btn secondary small" href="?d={{ prev_day.isoformat() }}">‹</a><input type="date" value="{{ d.isoformat() }}" max="{{ today.isoformat() }}" data-gotodate="/tanks?d=__D__">{% if next_day %}<a class="btn secondary small" href="?d={{ next_day.isoformat() }}">›</a>{% endif %}</div></div>
 
 {# ---------------- tank cards ---------------- #}
@@ -8,23 +9,71 @@
   <a href="#overview" data-show="overview">Overview</a><a href="#stock" data-show="stock">Stock Check</a>
   {% if atg_rows %}<a href="#atg" data-show="atg">ATG Readings</a>{% endif %}<a href="#receipts" data-show="receipts">Tanker Receipts</a><a href="#history" data-show="history">History</a></nav>
 <div id="overview" data-tab="overview">
-<div class="tankgrid" data-tanklive style="margin-bottom:16px">
-{% for r in rec %}{% set lt = r.dip %}
-  {% set extra %}{% if lt %}<span class="badge" data-sync data-at="{{ lt.updated_at.isoformat() }}" data-src="{{ lt.source }}">{{ 'ATG' if lt.source=='atg' else 'Manual dip' }}</span>{% else %}<span class="badge open">No reading today</span>{% endif %}
-    {% if days_left.get(r.tank.id) %} · ~{{ days_left[r.tank.id] }} days left{% endif %}
-    {% if r.variance is not none %}<br>{{ 'Gain' if r.variance > 0 else ('Short' if r.variance < 0 else 'Balanced') }} {{ r.variance|qty }} L{% if r.value is not none %} ({{ r.value|rs }}){% endif %}{% endif %}
-    {% if r.atg and (r.atg.water_ltr or '0')|float > 0 %}<br><span class="neg">Water {{ r.atg.water_ltr }} L</span>{% endif %}
-    {% if r.receipt_mismatch %}<br><span class="neg">Tanker not recorded</span>{% endif %}{% endset %}
-  {{ tankcard(r.tank.name, r.tank.fuel_code, r.fill_pct, r.tank.capacity_l, r.actual, extra) }}
-{% endfor %}
+<div class="kgrid">
+  {{ kcard('tank', '#1E4FD8', 'Total stock', (total_l|qty(0)) ~ ' L', 'in ' ~ (cards|length) ~ ' tank(s)') }}
+  {{ kcard('rupee', '#16A34A', 'Stock worth', worth|big, 'at today’s selling rate') }}
+  {{ kcard('truck', '#0E9F9B', 'Incoming delivery' if incoming else 'Tankers this month', ((incoming|qty(0)) ~ ' L') if incoming else stats.receipts, 'last ' ~ (stats.last|d if stats.last else '—'), 'Today' if incoming else '', 'info') }}
+  {% set net = mt.gain - mt.short %}
+  {{ kcard('chart', '#F59E0B', 'Variance this month', ('+' if net > 0 else '') ~ (net|qty) ~ ' L', ((mt.gain_value - mt.short_value)|big), 'Gain' if net > 0 else ('Short' if net < 0 else 'Balanced'), '' if net >= 0 else 'bad') }}
 </div>
-<div class="stats"><div><b class="{{ 'pos' if mt.gain }}">{{ '+' if mt.gain }}{{ mt.gain|qty }} L</b><span>Gain this month · {{ mt.gain_value|inr }}</span></div>
-<div><b class="{{ 'neg' if mt.short }}">{{ '−' if mt.short }}{{ mt.short|qty }} L</b><span>Shortage this month · {{ mt.short_value|inr }}</span></div>
-<div><b>{{ (mt.gain_value - mt.short_value)|inr }}</b><span>Net this month</span></div></div>
-<div class="stats"><div><b>{{ stats.receipts }}</b><span>Tankers this month</span></div><div><b>{{ stats.ms|qty }} L</b><span>MS received this month</span></div>
-<div><b>{{ stats.hsd|qty }} L</b><span>HSD received this month</span></div><div><b class="{{ 'pos' if stats.gain_mm }}">{{ '+' if stats.gain_mm }}{{ stats.gain_mm|qty }} mm</b><span>Dip gain this month</span></div>
-<div><b class="{{ 'neg' if stats.short_mm }}">{{ '−' if stats.short_mm }}{{ stats.short_mm|qty }} mm</b><span>Dip shortage this month</span></div><div><b class="{% if stats.density_alerts %}neg{% endif %}">{{ stats.density_alerts }}</b><span>Density alerts (&gt;3 kg/m³)</span></div>
-<div><b class="{% if stats.short_challans %}neg{% endif %}">{{ stats.short_challans }}</b><span>Challans with shortage</span></div><div><b>{{ stats.last|d if stats.last else '—' }}</b><span>Last delivery</span></div></div>
+<div class="pgrid">
+<div class="stackcol">
+<div class="tanks3" data-tanklive>
+{% for c in cards %}{% set r = c.r %}{% set unit = 'kg' if r.tank.fuel_code == 'CNG' else 'L' %}
+  <div class="tank3">
+    <div class="th"><span class="fdot" style="background:{{ FUELC.get(r.tank.fuel_code, '#1E4FD8') }}">{{ r.tank.fuel_code }}</span>
+      <div><b>{{ r.tank.name }}</b><br><small>Capacity {{ r.tank.capacity_l|qty(0) }} {{ unit }}{% if r.dip %} · {{ 'ATG' if r.dip.source == 'atg' else 'dip' }} {{ r.dip.updated_at.strftime('%I:%M %p') }}{% endif %}</small></div></div>
+    {{ tankart(r.tank.fuel_code, c.pct, ((c.cur|qty(0)) ~ ' ' ~ unit) if c.cur is not none else 'No reading', ('(' ~ c.pct ~ '%)') if c.pct is not none else '', r.tank.id) }}
+    <div class="tfoot {{ c.state }}"><span>{{ {'ok':'✓ Within safe range','low':'Getting low','bad':'⚠ Below safe level','none':'No dip or ATG reading yet'}[c.state] }}</span><span>Safe: {{ c.safe|qty(0) }} {{ unit }}</span></div>
+    <dl>{% if days_left.get(r.tank.id) %}<dt>Days of stock</dt><dd>~{{ days_left[r.tank.id] }} days</dd>{% endif %}
+      <dt>Sold today</dt><dd>{{ r.sold|qty }} {{ unit }}</dd>
+      {% if r.variance is not none %}<dt>{{ 'Gain' if r.variance > 0 else 'Short' }} today</dt><dd class="{{ 'pos' if r.variance > 0 else 'neg' }}">{{ r.variance|qty }} {{ unit }}</dd>{% endif %}
+      {% if r.atg and (r.atg.water_ltr or '0')|float > 0 %}<dt>Water</dt><dd class="neg">{{ r.atg.water_ltr }} L</dd>{% endif %}</dl>
+    {% if r.receipt_mismatch %}<p class="neg" style="margin:8px 0 0;font-size:.84rem;font-weight:600">ATG shows a tanker that was not recorded</p>{% endif %}
+  </div>
+{% else %}<div class="section"><div class="body empty">No tanks yet. {% if can('setup') %}<a href="{{ url_for('admin.settings') }}#tanks">Add tanks in Settings.</a>{% endif %}</div></div>{% endfor %}
+</div>
+<div class="grid2">
+<section class="panel"><header><h2>Book stock vs dip stock</h2><small class="muted">last 7 days</small></header>
+{% if bvd|length > 1 %}{% set vals = bvd|map(attribute='book')|list + bvd|map(attribute='dip')|list %}{% set mx = vals|max %}{% set mn = vals|min %}{% set rg = ((mx - mn) or 1) %}{% set n = bvd|length %}
+<svg class="linechart" viewBox="0 0 420 200" role="img" aria-label="Book versus dip stock">
+  <g class="g">{% for k in range(5) %}<line x1="56" x2="410" y1="{{ 20 + k * 38 }}" y2="{{ 20 + k * 38 }}"/><text x="50" y="{{ 24 + k * 38 }}" text-anchor="end">{{ ((mx - rg * k / 4) / 1000)|round(1) }}k</text>{% endfor %}</g>
+  {% for key, col in [('book','#1E4FD8'),('dip','#16A34A')] %}
+  <polyline fill="none" stroke="{{ col }}" stroke-width="2.4" points="{% for p in bvd %}{{ 64 + loop.index0 * 340 / (n - 1) }},{{ 20 + 152 * (mx - p[key]) / rg }} {% endfor %}"/>
+  {% for p in bvd %}<circle cx="{{ 64 + loop.index0 * 340 / (n - 1) }}" cy="{{ 20 + 152 * (mx - p[key]) / rg }}" r="3.5" fill="#fff" stroke="{{ col }}" stroke-width="2"><title>{{ p.d|d }} {{ key }}: {{ p[key]|qty(0) }} L</title></circle>{% endfor %}{% endfor %}
+  {% for p in bvd %}<text x="{{ 64 + loop.index0 * 340 / (n - 1) }}" y="192" text-anchor="middle">{{ p.d.strftime('%d %b') }}</text>{% endfor %}
+</svg>
+<div class="legend2" style="padding:0 18px 14px"><span><i style="background:#1E4FD8"></i>Book stock</span><span><i style="background:#16A34A"></i>Dip stock</span></div>
+{% else %}<p class="empty">Needs dips on at least two days.</p>{% endif %}</section>
+<section class="panel"><header><h2>Latest fuel deliveries</h2><a href="#receipts" data-show-link="receipts">View all ›</a></header>
+<div class="tablewrap"><table class="mini"><thead><tr><th>Date</th><th>Tank</th><th class="num">Quantity</th><th>Status</th></tr></thead><tbody>
+{% for r in receipts[:5] %}<tr><td>{{ r.business_date.strftime('%d %b') }}</td><td><span class="chipst {{ 'warn' if r.fuel_code == 'MS' else 'ok' }}" style="{% if r.fuel_code not in ('MS','HSD') %}background:#E0F2FE;color:#0284C7{% endif %}">{{ r.fuel_code }}</span> {{ r.tank_name }}</td>
+<td class="num">{{ r.received_qty_l|qty(0) }} L</td><td>{% if r.voided %}<span class="chipst mute">Cancelled</span>{% elif r.invoice_qty_l and r.invoice_qty_l > r.received_qty_l %}<span class="chipst bad">Short {{ (r.invoice_qty_l - r.received_qty_l)|qty(0) }} L</span>{% else %}<span class="chipst ok">Received</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="empty">No tankers in the last 30 days.</td></tr>{% endfor %}</tbody></table></div></section>
+</div>
+</div>
+<div class="stackcol">
+<section class="panel"><header><h2>Reorder suggestions</h2></header>
+{% for x in suggest %}<a class="sugg" href="#receipts" data-show-link="receipts"><div class="t"><b>{{ x.tank.name }} <span class="tag2 {{ '' if x.urgent else 'plan' }}">{{ 'Reorder' if x.urgent else 'Plan' }}</span></b>
+  <small>Top up ~{{ x.topup|qty(0) }} L (to 70%){% if x.days %} · ~{{ x.days }} days left{% endif %}</small></div><span aria-hidden="true">›</span></a>
+{% else %}<p class="empty">All tanks are above 70%.</p>{% endfor %}</section>
+{% set lows = cards|selectattr('state', 'in', ['bad','low'])|list %}
+<section class="panel"><header><h2>Low-stock watch</h2></header>
+{% for c in lows %}<div class="sugg"><div class="t"><b>{{ c.r.tank.name }}</b><small>{{ c.cur|qty(0) }} L left</small></div><span class="chipst {{ 'bad' if c.state == 'bad' else 'warn' }}">{{ c.pct }}%</span></div>
+{% else %}<p class="empty">No tank is low.</p>{% endfor %}</section>
+</div>
+</div>
+<section class="panel" style="margin-top:16px"><header><h2>This month at a glance</h2></header>
+<div class="glance">
+  <div><span>Tankers this month</span><b>{{ stats.receipts }}</b></div>
+  <div><span>MS received</span><b>{{ stats.ms|qty(0) }} L</b></div>
+  <div><span>HSD received</span><b>{{ stats.hsd|qty(0) }} L</b></div>
+  <div><span>Gain / shortage</span><b><span class="pos">+{{ mt.gain|qty(0) }}</span> / <span class="neg">−{{ mt.short|qty(0) }}</span> L</b></div>
+  <div><span>Dip gain / shortage</span><b>{{ stats.gain_mm|qty(0) }} / {{ stats.short_mm|qty(0) }} mm</b></div>
+  <div><span>Density alerts (&gt;3 kg/m³)</span><b class="{{ 'neg' if stats.density_alerts }}">{{ stats.density_alerts }}</b></div>
+  <div><span>Challans with shortage</span><b class="{{ 'neg' if stats.short_challans }}">{{ stats.short_challans }}</b></div>
+  <div><span>Last delivery</span><b>{{ stats.last|d if stats.last else '—' }}</b></div>
+</div></section>
 </div>
 <section class="section" id="stock" data-tab="stock"><header><h2>Stock check for {{ d|d }}</h2></header>
 <form method="post" action="{{ url_for('tanks.save_dip') }}">{{ hidden() }}<input type="hidden" name="business_date" value="{{ d.isoformat() }}">

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}Dashboard{% endblock %}
+{% extends "base.html" %}{% from "_art.html" import kcard, donut, tankart, FUELC with context %}{% block title %}Station overview{% endblock %}
 {% block content %}
 {% macro trend(p) -%}{% if p is not none %}<span class="trend {{ 'up' if p >= 0 else 'down' }}">{{ '↑' if p >= 0 else '↓' }} {{ p|abs }}%</span> <span class="muted">vs yesterday</span>{% else %}<span class="muted">— vs yesterday</span>{% endif %}{%- endmacro %}
 {% macro spark(vals, color) -%}{% set mx = (vals|max) or 1 %}{% set n = vals|length %}
@@ -9,7 +9,7 @@
 </svg>{%- endmacro %}
 {% macro chart(data, id, hidden=False) -%}{% set mx = (data|map(attribute='sale')|max) or 1 %}{% set tmx = (data|map(attribute='tx')|max) or 1 %}{% set n = data|length %}{% set w = 560 / n %}
 <svg class="ovchart" data-series="{{ id }}" {% if hidden %}hidden{% endif %} viewBox="0 0 620 230" role="img" aria-label="Sales and transactions">
-  <g class="grid">{% for k in range(6) %}{% set y = 196 - k * 34 %}<line x1="48" x2="612" y1="{{ y }}" y2="{{ y }}"/><text x="42" y="{{ y + 4 }}" text-anchor="end">{{ ((mx * k / 5) / 1000)|round(0)|int }}K</text>{% endfor %}</g>
+  <g class="grid">{% for k in range(6) %}{% set y = 196 - k * 34 %}<line x1="48" x2="612" y1="{{ y }}" y2="{{ y }}"/><text x="42" y="{{ y + 4 }}" text-anchor="end">{{ (mx * k / 5)|big }}</text>{% endfor %}</g>
   {% for p in data %}{% set h = (p.sale / mx * 170) %}{% set x = 54 + loop.index0 * w %}
     <rect x="{{ x + w * 0.22 }}" y="{{ 196 - h }}" width="{{ w * 0.56 }}" height="{{ h }}" rx="3" fill="#1D5BEB"><title>{{ p.label }}: ₹{{ '{:,.0f}'.format(p.sale) }} · {{ p.tx }} transactions</title></rect>
     {% if n <= 12 or loop.index0 % 3 == 0 %}<text x="{{ x + w / 2 }}" y="216" text-anchor="middle">{{ p.label }}</text>{% endif %}{% endfor %}
@@ -36,115 +36,94 @@
 </svg>{%- endmacro %}
 
 {% set hour = now.hour %}
-<div class="dash">
-  <section class="hero d-hero photo" style="background-image:linear-gradient(90deg,rgba(5,14,38,.9) 0%,rgba(5,14,38,.55) 50%,rgba(5,14,38,.15) 100%),url('{{ url_for('main.banner') if wx.photo else photo('nozzles', 1400) }}')">
-    <div class="copy"><h1>{{ 'Good Morning' if hour < 12 else ('Good Afternoon' if hour < 17 else 'Good Evening') }},<br>{{ (user.full_name or user.username).split(' ')[0] }} 👋</h1>
-      <p class="tag">Here’s what’s happening at your station today.</p></div>
-    <div class="weather" data-weather data-lat="{{ wx.lat }}" data-lng="{{ wx.lng }}">
-      <div class="wrow"><span class="wicon" data-wicon>⛅</span><b data-temp>{{ '—°C' if wx.lat else now.strftime('%I:%M %p') }}</b></div>
-      <small data-sky>{{ 'Loading…' if wx.lat else now.strftime('%A') }}</small>{% if wx.place %}<small>📍 {{ wx.place }}</small>{% endif %}</div>
-  </section>
+<div class="pagehead"><div class="grow"><div><h1>Station overview</h1><p>{{ 'Good morning' if hour < 12 else ('Good afternoon' if hour < 17 else 'Good evening') }}, {{ (user.full_name or user.username).split(' ')[0] }} · {{ now.strftime('%A, %d %B %Y') }}</p></div></div>
+  {% if can('transport_enter') %}<a class="btn secondary" href="{{ url_for('transport.index') }}#entry">+ Credit slip</a>{% endif %}
+  {% if can('closing_enter') %}<a class="btn" href="{{ url_for('day.day_view', d=today.isoformat()) }}">Daily closing</a>{% endif %}</div>
 
-  <section class="panel d-nozzles"><header><h2><span class="hico">⛽</span>Live Nozzle Status</h2><a href="{{ url_for('main.nozzles') }}">All Nozzles ›</a></header>
-    <div class="ngrid">{% for n in nozzle_cards %}
-      <div class="ncard">{{ nozzlepic(n.fuel) }}
-        <div><b>{{ n.name }}</b><span class="fuel">{{ n.fuel }}</span>
-          <span class="nst {{ 'run' if n.active else 'idle' }}">● {{ 'Active' if n.active else 'Idle' }}</span>
-          <span class="np">₹ {{ n.rate or '—' }}/{{ 'kg' if n.fuel == 'CNG' else 'L' }}</span><span class="nl">{{ (n.litres|qty(1)) if n.litres is not none else '0.0' }} {{ 'kg' if n.fuel == 'CNG' else 'L' }}</span>
-          <a class="nbtn" href="{{ url_for('main.nozzles') }}">View Details</a></div></div>
-    {% else %}<p class="empty">No nozzles yet.</p>{% endfor %}</div></section>
+{% macro trendchip(p) -%}{% if p is not none %}{{ ('↑ ' if p >= 0 else '↓ ') ~ (p|abs) ~ '%' }}{% endif %}{%- endmacro %}
+{% set act_n = nozzle_cards|selectattr('active')|list|length %}
+<div class="kgrid">
+  {{ kcard('rupee', '#1E4FD8', "Today's revenue", td.gross_sale|big, 'vs yesterday', trendchip(kpi.sale_pct), '' if (kpi.sale_pct or 0) >= 0 else 'bad') }}
+  {{ kcard('pump', '#16A34A', 'Fuel sold', (kpi.litres|qty(0)) ~ ' L', 'vs yesterday', trendchip(kpi.litres_pct), '' if (kpi.litres_pct or 0) >= 0 else 'bad') }}
+  {{ kcard('file', '#7C4DFF', 'Transactions', kpi.tx, 'avg ' ~ (kpi.avg|big), trendchip(kpi.tx_pct), '' if (kpi.tx_pct or 0) >= 0 else 'bad') }}
+  {{ kcard('station', '#F59E0B', 'Active nozzles', act_n ~ '/' ~ nozzle_cards|length, 'with sale today', ((act_n * 100 // (nozzle_cards|length or 1)) ~ '%'), 'warn') }}
+</div>
 
-  <div class="kpis d-kpis">
-    <div class="kpi k2" style="--mc:#22C55E"><span class="glyph"><svg><use href="#i-rupee"/></svg></span><div><span>Sales today</span><b>{{ td.gross_sale|cr }}</b><small class="crx">{{ td.gross_sale|rs }}</small>{{ trend(kpi.sale_pct) }}</div>{{ spark(sparks.sale, '#22C55E') }}</div>
-    <div class="kpi k2" style="--mc:#1D5BEB"><span class="glyph"><svg><use href="#i-file"/></svg></span><div><span>Transactions</span><b>{{ kpi.tx }}</b>{{ trend(kpi.tx_pct) }}</div>{{ spark(sparks.tx, '#1D5BEB') }}</div>
-    <div class="kpi k2" style="--mc:#8B5CF6"><span class="glyph"><svg><use href="#i-chart"/></svg></span><div><span>Avg. sale</span><b>{{ kpi.avg|rs }}</b>{{ trend(kpi.avg_pct) }}</div>{{ spark(sparks.avg, '#8B5CF6') }}</div>
-    <div class="kpi k2" style="--mc:#F59E0B"><span class="glyph"><svg><use href="#i-pump"/></svg></span><div><span>Fuel sold</span><b>{{ kpi.litres|qty(0) }} Ltrs</b>{{ trend(kpi.litres_pct) }}</div>{{ spark(sparks.litres, '#F59E0B') }}</div>
-  </div>
-
-  {% if mon and user.role == 'owner' %}<section class="panel d-month"><header><h2><span class="hico">📅</span>Monthly Summary — {{ month_nav.label }}</h2>
-      <div class="monnav"><a class="btn small secondary" href="?m={{ month_nav.prev }}" aria-label="Previous month">‹</a>
-      {% if month_nav.next %}<a class="btn small secondary" href="?m={{ month_nav.next }}" aria-label="Next month">›</a>{% endif %}</div></header>
-    <div class="mgrid">
-      <div class="mcard big"><span class="ml">Total Fuel Revenue <small>(MS + HSD + CNG)</small></span><b>{{ mon.revenue|cr }}</b>
-        <small class="mexact">{{ mon.revenue|rs }}</small>{{ trend(mon.revenue_pct)|replace('vs yesterday', 'vs last month') }}
-        <div class="msplit">{% for c in ['HSD','MS','CNG'] if c in mon.fuel %}<span><i class="f{{ c }}"></i>{{ c }} {{ mon.fuel[c][1]|cr }}</span>{% endfor %}</div></div>
-      <div class="mcard"><span class="ml">Lube Sales</span><b>{{ mon.lube|cr }}</b><small class="mexact">{{ mon.lube_qty|qty(0) }} units sold</small>{{ trend(mon.lube_pct)|replace('vs yesterday', 'vs last month') }}</div>
-      <div class="mcard"><span class="ml">HSD Sold</span><b>{{ mon.hsd|qty(0) }} L</b><small class="mexact mcr">{{ (mon.fuel.get('HSD', (0, 0))[1])|cr }}</small>{{ trend(mon.hsd_pct)|replace('vs yesterday', 'vs last month') }}</div>
-      <div class="mcard"><span class="ml">MS Sold</span><b>{{ mon.ms|qty(0) }} L</b><small class="mexact mcr">{{ (mon.fuel.get('MS', (0, 0))[1])|cr }}</small>{{ trend(mon.ms_pct)|replace('vs yesterday', 'vs last month') }}</div>
-    </div>
-    <p class="hint" style="padding:0 16px 12px;margin:0">From the daily closings (meter readings × price) for {{ mon.days }} day(s) up to {{ month_nav.to|d }}. Lube from lube sales. Only you (the owner) see this.</p></section>{% endif %}
-
-  <section class="panel d-sales"><div class="ovwrap"><div>
-    <header><h2>Sales Overview</h2><div class="seg" data-seg><button type="button" class="on" data-show-series="today">Today</button><button type="button" data-show-series="7d">7 Days</button><button type="button" data-show-series="30d">30 Days</button></div></header>
+<div class="dgrid2">
+  <section class="panel"><div class="ovwrap"><div>
+    <header><h2>Sales overview</h2><div class="seg" data-seg><button type="button" class="on" data-show-series="today">Today</button><button type="button" data-show-series="7d">7 Days</button><button type="button" data-show-series="30d">30 Days</button></div></header>
     <div class="legend2" style="padding:0 18px"><span><i style="background:#1D5BEB"></i>Sales (₹)</span><span><i style="background:#22C55E"></i>Transactions</span></div>
-    <div class="body chart">{{ chart(charts.today, 'today') }}{{ chart(charts['7d'], '7d', True) }}{{ chart(charts['30d'], '30d', True) }}</div></div>
-    <div class="fdist"><h3>Fuel Distribution</h3>
-      {% set lit = [] %}{% for c, b in td.by_fuel.items() %}{% if b.qty %}{% set _ = lit.append((c, b.qty|float, {'HSD':'#1D5BEB','MS':'#22C55E','CNG':'#F59E0B'}.get(c,'#8B5CF6'))) %}{% endif %}{% endfor %}
-      {% set ltot = lit|sum(attribute=1) %}
-      <svg viewBox="0 0 160 160" class="donut"><circle cx="80" cy="80" r="58" fill="none" stroke="#EEF2F9" stroke-width="20"/>
-        {% set ns = namespace(off=0) %}{% for name, q, col in lit %}{% set len = (q / ltot * 364.42) if ltot else 0 %}
-        <circle cx="80" cy="80" r="58" fill="none" stroke="{{ col }}" stroke-width="20" stroke-dasharray="{{ len }} {{ 364.42 - len }}" stroke-dashoffset="{{ -ns.off }}" transform="rotate(-90 80 80)"/>{% set ns.off = ns.off + len %}{% endfor %}
-        <text x="80" y="74" text-anchor="middle" class="dl">Total</text><text x="80" y="94" text-anchor="middle" class="dv">{{ '{:,.0f}'.format(ltot) }} Ltrs</text></svg>
-      <ul>{% for name, q, col in lit %}<li><i style="background:{{ col }}"></i>{{ name }}<span>{{ (q / ltot * 100)|round|int if ltot else 0 }}%</span></li>{% else %}<li class="muted">No meter readings yet today.</li>{% endfor %}</ul>
-    </div></div></section>
+    <div class="body chart">{{ chart(charts.today, 'today') }}{{ chart(charts['7d'], '7d', True) }}{{ chart(charts['30d'], '30d', True) }}</div></div></div></section>
 
-  <section class="panel d-activity"><header><h2>Recent Activity</h2>{% if can('audit') %}<a href="{{ url_for('admin.audit_log') }}">View All</a>{% endif %}</header>
+  <section class="panel"><header><h2>Live fuel tank status</h2><a href="{{ url_for('tanks.index') }}">Fuel inventory ›</a></header>
+    <div class="tankrows">{% for r in tanks %}{% set c = FUELC.get(r.tank.fuel_code, '#1E4FD8') %}{% set unit = 'kg' if r.tank.fuel_code == 'CNG' else 'L' %}
+      <div class="trow"><span class="kc-ico" style="--kc:{{ c }};width:42px;height:42px"><svg><use href="#i-tank"/></svg></span>
+        <div class="tr-t"><b>{{ r.tank.fuel_code }} <small class="muted">· {{ r.tank.name }} · {{ r.tank.capacity_l|qty(0) }} {{ unit }}</small></b>
+          <div class="levelbar" style="margin:6px 0 0"><i style="width:{{ r.fill_pct or 0 }}%;background:{{ c }}"></i></div></div>
+        <span class="tr-v">{{ (r.actual|qty(0) ~ ' ' ~ unit) if r.actual is not none else '—' }}<small>{{ (r.fill_pct ~ '%') if r.fill_pct is not none else 'no reading' }}</small></span></div>
+    {% else %}<p class="empty">No tanks set up.</p>{% endfor %}</div></section>
+</div>
+
+<div class="dgrid3">
+  <section class="panel"><header><h2>Payment mode <small class="muted">(today)</small></h2></header>
+    {% set modes = [] %}{% set pal = ['#1E4FD8','#F59E0B','#0E9F9B','#7C4DFF','#E11D74','#0EA5E9'] %}
+    {% for c in td.collections if c.amount|float > 0 %}{% set _ = modes.append((c.name, c.amount|float, pal[loop.index0 % 6])) %}{% endfor %}
+    {% if td.credit_total|float > 0 %}{% set _ = modes.append(('Credit', td.credit_total|float, '#94A3B8')) %}{% endif %}
+    {% set cash = (td.gross_sale|float) - (td.digital_total|float) - (td.credit_total|float) %}
+    {% if cash > 0 %}{% set _ = modes.append(('Cash', cash, '#16A34A')) %}{% endif %}
+    <div class="dwrap">{{ donut(modes, td.gross_sale|big, 'TOTAL', 'pm') }}
+      <ul class="dlegend">{% set tot = (modes|sum(attribute=1)) or 1 %}{% for n, v, c in modes %}<li><i style="background:{{ c }}"></i>{{ n }}<span>{{ v|big }} <small class="muted">{{ (v / tot * 100)|round(0)|int }}%</small></span></li>{% else %}<li class="muted">No sales entered today.</li>{% endfor %}</ul></div></section>
+
+  <section class="panel"><header><h2>Alerts</h2><a href="{{ url_for('main.alerts') }}">View all ›</a></header>
+    <div style="padding:12px 14px 2px">{% for a in top_alerts[:3] %}<a class="alertcard {{ 'bad' if a.sev == 'high' else 'warn' }}" href="{{ a.link }}" style="text-decoration:none;color:inherit">
+      <span class="ai"><svg><use href="#i-bell"/></svg></span><div class="t"><b>{{ a.title }}</b><small>{{ a.detail|truncate(80) }}</small></div><span style="color:var(--brand);font-weight:700">›</span></a>
+    {% else %}<p class="empty">✓ Nothing needs attention.</p>{% endfor %}</div></section>
+
+  <section class="panel"><header><h2>Staff on duty</h2><a href="{{ url_for('staff.index') }}">Attendance ›</a></header>
+    {% set present = att_today|selectattr('status', 'in', ['P','H'])|list %}
+    <div class="shiftbox"><div class="kv2"><span>Present today</span><b>{{ present|length }} / {{ att_today|length }}</b></div>
+      <div class="kv2"><span>Readings entered</span><b>{{ td.readings_done }} / {{ td.readings_needed }}</b></div>
+      <div class="kv2"><span>Day status</span><b>{% if td.status == 'locked' %}<span class="chipst ok">Locked</span>{% elif td.status == 'submitted' %}<span class="chipst warn">Submitted</span>{% else %}<span class="chipst warn">In progress</span>{% endif %}</b></div></div>
+    <div class="tablewrap"><table class="mini"><tbody>{% for a in present[:4] %}<tr><td><span class="prod"><span class="avatar2" style="--ac:#1E4FD8;width:30px;height:30px;border-radius:9px;font-size:.8rem">{{ a.name[:1] }}</span>{{ a.name }}</span></td><td>{{ a.shift or '' }}</td><td class="num">{{ a.captured_at.astimezone(IST).strftime('%I:%M %p') if a.captured_at else '' }}</td></tr>
+    {% else %}<tr><td class="empty">Nobody has checked in yet.</td></tr>{% endfor %}</tbody></table></div></section>
+</div>
+
+<section class="panel" style="margin-bottom:16px"><header><h2>Recent transactions</h2><a href="{{ url_for('main.sales') }}">View all transactions ›</a></header>
+  <div class="tablewrap"><table><thead><tr><th>Time</th><th>Item</th><th>Fuel</th><th class="num">Volume</th><th class="num">Amount (₹)</th><th>Payment mode</th><th>Status</th></tr></thead><tbody>
+  {% for r in latest %}<tr><td>{{ r.at.astimezone(IST).strftime('%I:%M %p') if r.at else '—' }}</td><td>{{ r.nozzle|truncate(22) }}</td>
+    <td>{% set fc = FUELC.get(r.fuel) %}<span class="chipst {{ 'ok' if r.fuel == 'HSD' else ('warn' if r.fuel == 'MS' else 'mute') }}">{{ r.fuel }}</span></td>
+    <td class="num">{{ (r.litres|qty ~ ' L') if r.litres is not none else '—' }}</td><td class="num"><b>{{ r.amount|inr(False) }}</b></td>
+    <td><span class="badge submitted">{{ r.mode|truncate(18) }}</span></td><td><span class="chipst ok">Completed</span></td></tr>
+  {% else %}<tr><td colspan="7" class="empty">Nothing recorded today yet.</td></tr>{% endfor %}</tbody></table></div></section>
+
+{% if mon and user.role == 'owner' %}<section class="panel d-month" style="margin-bottom:16px"><header><h2>Monthly summary — {{ month_nav.label }}</h2>
+    <div class="monnav"><a class="btn small secondary" href="?m={{ month_nav.prev }}" aria-label="Previous month">‹</a>
+    {% if month_nav.next %}<a class="btn small secondary" href="?m={{ month_nav.next }}" aria-label="Next month">›</a>{% endif %}</div></header>
+  <div class="mgrid">
+    <div class="mcard big"><span class="ml">Total fuel revenue <small>(MS + HSD + CNG)</small></span><b>{{ mon.revenue|big }}</b>
+      <small class="mexact">{{ mon.revenue|rs }}</small>{{ trend(mon.revenue_pct)|replace('vs yesterday', 'vs last month') }}
+      <div class="msplit">{% for c in ['HSD','MS','CNG'] if c in mon.fuel %}<span><i class="f{{ c }}"></i>{{ c }} {{ mon.fuel[c][1]|big }}</span>{% endfor %}</div></div>
+    <div class="mcard"><span class="ml">Lube sales</span><b>{{ mon.lube|big }}</b><small class="mexact">{{ mon.lube_qty|qty(0) }} units sold</small>{{ trend(mon.lube_pct)|replace('vs yesterday', 'vs last month') }}</div>
+    <div class="mcard"><span class="ml">HSD sold</span><b>{{ mon.hsd|qty(0) }} L</b><small class="mexact mcr">{{ (mon.fuel.get('HSD', (0, 0))[1])|big }}</small>{{ trend(mon.hsd_pct)|replace('vs yesterday', 'vs last month') }}</div>
+    <div class="mcard"><span class="ml">MS sold</span><b>{{ mon.ms|qty(0) }} L</b><small class="mexact mcr">{{ (mon.fuel.get('MS', (0, 0))[1])|big }}</small>{{ trend(mon.ms_pct)|replace('vs yesterday', 'vs last month') }}</div>
+  </div></section>{% endif %}
+
+<div class="dgrid3">
+  <section class="panel"><header><h2>Nozzles</h2><a href="{{ url_for('main.nozzles') }}">All nozzles ›</a></header>
+    <div class="ngrid">{% for n in nozzle_cards %}
+      <div class="ncard">{{ nozzlepic(n.fuel) }}<div><b>{{ n.name }}</b><span class="fuel">{{ n.fuel }}</span>
+        <span class="nst {{ 'run' if n.active else 'idle' }}">● {{ 'Active' if n.active else 'Idle' }}</span>
+        <span class="np">₹ {{ n.rate or '—' }}/{{ 'kg' if n.fuel == 'CNG' else 'L' }}</span><span class="nl">{{ (n.litres|qty(1)) if n.litres is not none else '0.0' }} {{ 'kg' if n.fuel == 'CNG' else 'L' }}</span></div></div>
+    {% else %}<p class="empty">No nozzles yet.</p>{% endfor %}</div></section>
+  <section class="panel"><header><h2>Fuel prices</h2>{% if can('setup') %}<a href="{{ url_for('admin.settings') }}#rates">Edit prices ›</a>{% endif %}</header>
+    <div class="tablewrap"><table class="mini"><thead><tr><th>Fuel</th><th class="num">Price (₹)</th><th>Since</th></tr></thead><tbody>
+    {% for p in prices %}<tr><td><span class="chipst {{ 'ok' if p.fuel_code == 'HSD' else ('warn' if p.fuel_code == 'MS' else 'mute') }}">{{ p.fuel_code }}</span> <small class="muted">/{{ 'kg' if p.fuel_code == 'CNG' else 'L' }}</small></td><td class="num"><b>{{ p.rate }}</b></td><td>{{ p.effective_from.strftime('%d %b') }}</td></tr>{% else %}<tr><td colspan="3" class="empty">No prices set.</td></tr>{% endfor %}
+    </tbody></table></div></section>
+  <section class="panel"><header><h2>Recent activity</h2>{% if can('audit') %}<a href="{{ url_for('admin.audit_log') }}">Audit log ›</a>{% endif %}</header>
     <div class="actlist">{% for a in activity %}
-      <div class="act"><span class="aic {{ a.entity }}">{{ {'party_txn':'🚚','day':'📅','nozzle_reading':'⛽','lube_move':'🛢️','attendance':'👤','proof':'📷','day_credit':'✓','tank_dip':'🧪','settings':'⚙'}.get(a.entity, '•') }}</span>
+      <div class="act"><span class="aic"><svg style="width:15px;height:15px"><use href="#i-{{ {'party_txn':'truck','day':'day','nozzle_reading':'pump','lube_move':'oil','attendance':'staff','proof':'cam','day_credit':'check','tank_dip':'tank'}.get(a.entity, 'log') }}"/></svg></span>
         <div><b>{{ a.summary|truncate(70) }}</b><small>{{ a.at.astimezone(IST).strftime('%I:%M %p') }} · {{ a.username }}</small></div></div>
     {% else %}<p class="empty">No activity yet.</p>{% endfor %}</div></section>
-
-  <section class="panel d-alerts"><header><h2>Alerts &amp; Notifications</h2><a href="{{ url_for('main.alerts') }}">View All</a></header>
-    {% for a in top_alerts %}<a class="alert-row" href="{{ a.link }}"><span class="sev {{ a.sev }}">{{ '!' if a.sev=='high' else ('•' if a.sev=='medium' else 'i') }}</span><span><b>{{ a.title }}</b><small>{{ a.detail }}</small></span></a>
-    {% else %}<p class="empty">✓ Nothing needs attention.</p>{% endfor %}</section>
-
-  <section class="panel d-tx"><header><h2>Sales / Transactions</h2><a href="{{ url_for('main.sales') }}">View All</a></header>
-    <div class="tablewrap"><table class="mini"><thead><tr><th>Time</th><th>Nozzle</th><th>Fuel</th><th class="num">Litres</th><th class="num">Amount</th><th>Mode</th><th>Status</th></tr></thead><tbody>
-    {% for r in latest %}<tr><td>{{ r.at.astimezone(IST).strftime('%I:%M %p') if r.at else '—' }}</td><td>{{ r.nozzle|truncate(14) }}</td><td>{{ r.fuel }}</td><td class="num">{{ r.litres|qty if r.litres is not none else '—' }}</td><td class="num">{{ r.amount|rs }}</td><td>{{ r.mode|truncate(16) }}</td><td><span class="badge locked">Completed</span></td></tr>
-    {% else %}<tr><td colspan="7" class="empty">Nothing recorded today yet.</td></tr>{% endfor %}</tbody></table></div></section>
-
-  <section class="panel d-tanks"><header><h2>Tank Level Monitoring</h2><a href="{{ url_for('tanks.index') }}">View All</a></header>
-    <div class="tgrid">{% for r in tanks %}{% set c = {'MS':'#F59E0B','HSD':'#16A34A','CNG':'#0EA5E9'}.get(r.tank.fuel_code, '#2563EB') %}
-      <div class="tcard"><div class="thd"><div><b>{{ r.tank.name }}</b><small>Level</small><span style="color:{{ c }}">● {{ (r.fill_pct ~ '%') if r.fill_pct is not none else '—' }}</span></div>{{ tankpic(r.tank.fuel_code, r.fill_pct) }}</div>
-        <div class="levelbar"><i style="width:{{ r.fill_pct or 0 }}%;background:{{ c }}"></i></div>
-        <dl><dt>Capacity</dt><dd>{{ r.tank.capacity_l|qty(0) }} L</dd><dt>Current</dt><dd>{{ (r.actual|qty(0)) if r.actual is not none else '—' }} L</dd></dl></div>
-    {% else %}<p class="empty">No tanks set up.</p>{% endfor %}</div></section>
-
-  <section class="panel d-quick"><header><h2>Quick Actions</h2></header>
-    <div class="qlist">
-      {% if can('closing_enter') %}<a href="{{ url_for('day.day_view', d=today.isoformat()) }}"><span>📋</span>Start Daily Closing</a>{% endif %}
-      {% if can('transport_enter') %}<a href="{{ url_for('transport.index') }}#entry"><span>🚚</span>Add Credit Slip</a>{% endif %}
-      {% if can('reports') %}<a href="{{ url_for('reports.index') }}"><span>📊</span>View Reports</a>{% endif %}
-      {% if can('attendance_photo') %}<a href="{{ url_for('staff.index') }}"><span>👤</span>Manage Attendance</a>{% endif %}
-      {% if can('reports') %}<a href="{{ url_for('reports.digital') }}"><span>💳</span>Digital Collection</a>{% endif %}
-      {% if can('setup') %}<a href="{{ url_for('admin.settings') }}"><span>⚙</span>Settings</a>{% endif %}
-    </div></section>
-
-  <section class="panel d-att"><header><h2>Employee / Attendance</h2><a href="{{ url_for('staff.index') }}">View All</a></header>
-    <div class="tablewrap"><table class="mini"><thead><tr><th>Name</th><th>Role</th><th>Shift</th><th>Status</th><th>Check In</th><th>Check Out</th></tr></thead><tbody>
-    {% for a in att_today %}<tr><td>{{ a.name }}</td><td>{{ a.designation or 'Staff' }}</td><td>{{ a.shift or '—' }}</td>
-      <td>{% if a.status in ('P','H') %}<span class="badge locked">Present</span>{% elif a.status %}<span class="badge submitted">{{ {'A':'Absent','L':'Leave','O':'Off'}.get(a.status, a.status) }}</span>{% else %}<span class="badge stop">Absent</span>{% endif %}</td>
-      <td>{{ a.captured_at.astimezone(IST).strftime('%I:%M %p') if a.captured_at else '—' }}</td><td>{{ a.checkout_at.astimezone(IST).strftime('%I:%M %p') if a.checkout_at else '—' }}</td></tr>
-    {% else %}<tr><td colspan="6" class="empty">No staff yet.</td></tr>{% endfor %}</tbody></table></div></section>
-
-  <section class="panel d-prices"><header><h2>Fuel Prices</h2>{% if can('setup') %}<a href="{{ url_for('admin.settings') }}#rates">Edit Prices</a>{% endif %}</header>
-    <div class="tablewrap"><table class="mini"><thead><tr><th>Fuel</th><th class="num">Price (₹)</th><th>Updated</th></tr></thead><tbody>
-    {% for p in prices %}<tr><td>{{ p.fuel_code }} <small class="muted">/{{ 'kg' if p.fuel_code == 'CNG' else 'L' }}</small></td><td class="num"><b>{{ p.rate }}</b></td><td>{{ p.effective_from.strftime('%d %b') }}</td></tr>{% else %}<tr><td colspan="3" class="empty">No prices set.</td></tr>{% endfor %}
-    </tbody></table></div></section>
-
-  <section class="panel d-links"><header><h2>Quick Links</h2></header>
-    <div class="qgrid">
-      {% if can('reports') %}<a href="{{ url_for('reports.index') }}"><span>📊</span>Reports</a>{% endif %}
-      <a href="{{ url_for('tanks.index') }}"><span>🛢️</span>Tank Details</a>
-      <a href="{{ url_for('main.nozzles') }}"><span>⛽</span>Nozzle Status</a>
-      {% if can('attendance_photo') or can('staff_manage') %}<a href="{{ url_for('staff.index') }}"><span>👤</span>Attendance</a>{% endif %}
-      {% if can('setup') %}<a href="{{ url_for('admin.settings') }}"><span>⚙</span>Settings</a>{% endif %}
-      <a href="{{ url_for('proofs.index') }}"><span>📷</span>Photo Proofs</a>
-    </div></section>
-
-  <section class="d-app"><div class="appcard"><div class="phone"><span class="pscreen"><b>{{ station_name }}</b><i></i><i></i><i></i></span></div>
-    <div><h3>Manage your station on the go!</h3><p>Real-time data, alerts, reports and live-photo attendance — anytime, anywhere.</p>
-    <a class="btn small" href="/static/app/SaiFuelMart.apk" download>⬇ Download Android app</a></div></div></section>
 </div>
 <script>
 (function(){

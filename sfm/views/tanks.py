@@ -43,7 +43,43 @@ def index():
             avg = avgs.get(r["tank"]["fuel_code"], Decimal(0))
             if r["actual"] is not None and avg > 0:
                 days_left[r["tank"]["id"]] = (r["actual"] / avg).quantize(Decimal("0.1"))
+        # ---- overview cards (as in the "Fuel inventory" design)
+        from ..automation import rules
+        low_pct = rules(cur).get("auto_tank_low_pct", Decimal(20))
+        cur.execute("""SELECT DISTINCT ON (fuel_code) fuel_code, rate FROM fuel_rates WHERE effective_from <= %s
+                       ORDER BY fuel_code, effective_from DESC""", (d,))
+        rates = {r["fuel_code"]: Decimal(r["rate"]) for r in cur.fetchall()}
+        last_known = {}
+        for r in month:                       # latest dip (or book) of the month for each tank
+            v = r["actual"] if r["actual"] is not None else r["book"]
+            if v is not None:
+                last_known[r["tank"]["id"]] = v
+        cards, total_l, worth, suggest = [], Decimal(0), Decimal(0), []
+        for r in rec:
+            t = r["tank"]
+            cur_l = r["actual"] if r["actual"] is not None else last_known.get(t["id"])
+            cap = Decimal(t["capacity_l"] or 0)
+            pct = (cur_l / cap * 100).quantize(Decimal("0.1")) if (cur_l is not None and cap) else None
+            state = "none" if pct is None else ("bad" if pct < low_pct else ("low" if pct < 30 else "ok"))
+            cards.append({"r": r, "cur": cur_l, "pct": pct, "state": state, "safe": (cap * low_pct / 100).quantize(Decimal("1"))})
+            if cur_l is not None:
+                total_l += cur_l
+                worth += cur_l * rates.get(t["fuel_code"], Decimal(0))
+            if pct is not None and pct < 70 and cap:
+                suggest.append({"tank": t, "pct": pct, "topup": ((cap * Decimal("0.7") - cur_l) / 500).quantize(Decimal("1")) * 500,
+                                "urgent": state in ("bad", "low"), "days": days_left.get(t["id"])})
+        suggest.sort(key=lambda x: x["pct"])
+        series = {}
+        for r in month:
+            if r["date"] > d - timedelta(days=7):
+                s_ = series.setdefault(r["date"], {"book": Decimal(0), "dip": Decimal(0), "n": 0})
+                if r["book"] is not None and r["actual"] is not None:
+                    s_["book"] += r["book"]; s_["dip"] += r["actual"]; s_["n"] += 1
+        bvd = [{"d": k, **v} for k, v in sorted(series.items()) if v["n"]]
+        incoming = sum((r["received_qty_l"] for r in receipts if r["business_date"] == d and not r["voided"]), Decimal(0))
     return render_template("tanks/index.html", d=d, rec=rec, receipts=receipts, history=history,
+                           cards=cards, total_l=total_l, worth=worth, suggest=suggest, bvd=bvd, incoming=incoming,
+                           low_pct=low_pct, rates=rates,
                            days_left=days_left, stats=stats, mt=mt, now=now_ist(),
                            prev_day=d - timedelta(days=1),
                            next_day=d + timedelta(days=1) if d < today() else None)

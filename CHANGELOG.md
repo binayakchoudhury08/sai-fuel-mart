@@ -1,3 +1,19 @@
+## 4.4.0 — Pages rebuilt to the reference designs (same colours)
+
+- **Sidebar** grouped like a professional console: Overview · Operations · Sales & credit · Accounts · Staff · Reports ·
+  System. Clear names (Fuel Inventory, Lubricants, Credit Customers, Nozzles), alert count on Alerts, no hidden "Management" fold.
+- **Dashboard → Station overview**: revenue / fuel sold / transactions / active nozzles cards, sales chart, live tank
+  status bars, payment-mode donut (cash, digital modes, credit), alert cards, staff on duty, recent transactions, monthly
+  summary, nozzles, prices, activity.
+- **Tank Level → Fuel inventory**: drawn storage tanks filled to the real level (fuel colour), safe-level status,
+  total stock / stock worth / tankers / variance cards, reorder suggestions, low-stock watch, book vs dip chart, latest
+  deliveries, this-month panel. Stock check, receipts and history tabs unchanged.
+- **Lube → Lubricants & retail inventory**: product table with bottle pictures, MRP, dealer cost, margin and stock status;
+  category donut, reorder suggestions, 7-day sales & margin chart, recently received stock; notebook is its own tab.
+- **Party accounts → Credit customers & credit control**: limit / used / utilisation / available / due date / status per
+  customer, credit aging buckets, recent ledger, exposure, overdue and collections cards.
+- Built-in pictures (no internet needed): tanks, lube bottles, station scene behind the sign-in and station card.
+
 ## 4.3.0 — Professional look, sign-up and password help
 
 - **New sign-in page** with a real pump photo (your own from Settings → Photos if set), and tabs that link

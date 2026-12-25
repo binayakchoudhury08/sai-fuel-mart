@@ -1,19 +1,44 @@
-{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Credit parties{% endblock %}
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_art.html" import kcard with context %}{% block title %}Credit customers{% endblock %}
 {% block content %}
-<div class="pagehead"><div class="grow"><h1>Credit parties</h1><p>Transporters and customers who buy on credit. Balances are worked out from every entry, every time.</p></div>
-{% if can('reports') %}<a class="btn secondary" href="{{ url_for('reports.outstanding') }}">Outstanding report</a>{% endif %}</div>
-<div class="stats"><div><b class="neg">{{ total_due|inr }}</b><span>Total to collect</span></div>
-<div><b>{{ advance|inr }}</b><span>Advance held for parties</span></div><div><b>{{ rows|length }}</b><span>Parties</span></div></div>
-<section class="section"><header><h2>All parties</h2><input type="search" placeholder="Search name, mobile, vehicle" data-filter="#ptable" style="max-width:280px"></header>
-<div class="body flush tablewrap"><table id="ptable"><thead><tr><th>Party</th><th>Mobile</th><th class="num">Balance</th><th>Last payment</th><th>Last credit</th></tr></thead><tbody>
-{% for p in rows %}<tr>
-  <td><a href="{{ url_for('parties.detail', pid=p.id) }}"><b>{{ p.name }}</b></a>{% if not p.active %} <span class="badge">inactive</span>{% endif %}
-    {% if p.credit_limit and p.balance > p.credit_limit %} <span class="badge stop">over limit</span>{% endif %}<br><small>{{ p.vehicles }}</small></td>
+<div class="pagehead"><div class="grow"><div><h1>Credit customers &amp; credit control</h1><p>Transporters and fleet customers who buy on credit. Balances are worked out from every entry, every time.</p></div></div>
+{% if can('reports') %}<a class="btn secondary" href="{{ url_for('reports.outstanding') }}">Outstanding report</a>{% endif %}
+{% if can('payments') and ep_on('receipts.index') %}<a class="btn secondary" href="{{ url_for('receipts.index') }}">Record payment</a>{% endif %}
+{% if can('parties_manage') %}<a class="btn" href="#addparty">+ Add customer</a>{% endif %}</div>
+{% set active_n = rows|selectattr('active')|list|length %}
+{% set chg = ((collected - collected_prev) / collected_prev * 100)|round(0)|int if collected_prev else none %}
+<div class="kgrid">
+  {{ kcard('users', '#16A34A', 'Active credit accounts', active_n, (rows|length) ~ ' in all') }}
+  {{ kcard('wallet', '#1E4FD8', 'Total credit exposure', total_due|big, ((total_due / limit_total * 100)|round(0)|int ~ '% of ' ~ (limit_total|big) ~ ' limit') if limit_total else 'no limits set') }}
+  {{ kcard('bell', '#D7262E', 'Overdue', overdue|big, (((overdue / total_due * 100)|round(0)|int) ~ '% of exposure') if total_due else 'nothing due', 'Overdue' if overdue else 'Clear', 'bad' if overdue else '') }}
+  {{ kcard('chart', '#0E9F9B', 'Collections this month', collected|big, 'vs same days last month', (('+' if chg >= 0 else '') ~ chg ~ '%') if chg is not none else '', '' if (chg or 0) >= 0 else 'bad') }}
+</div>
+<div class="grid2" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-bottom:16px">
+<section class="panel"><header><h2>Credit aging <small class="muted">(by outstanding amount)</small></h2><small class="muted">Total {{ total_due|big }}</small></header>
+<div class="aging">{% set tot = (aging.values()|sum) or 1 %}
+{% for name, lo, hi, col in buckets %}{% set v = aging[name] %}<div class="agrow"><span>{{ name }}</span><span class="bar"><i style="width:{{ (v / tot * 100)|round(1) }}%;background:{{ col }}"></i></span><span>{{ v|big }} <small class="muted">({{ (v / tot * 100)|round(1) }}%)</small></span></div>{% endfor %}
+</div></section>
+<section class="panel"><header><h2>Recent credit ledger</h2>{% if can('reports') %}<a href="{{ url_for('reports.outstanding') }}">View all ›</a>{% endif %}</header>
+<div class="tablewrap"><table class="mini"><thead><tr><th>Date</th><th>Customer</th><th>Entry</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>
+{% for l in ledger %}<tr><td>{{ l.business_date.strftime('%d %b') }}</td><td><a href="{{ url_for('parties.detail', pid=l.pid) }}">{{ l.name }}</a></td><td>{{ KIND.get(l.kind, l.kind) }}</td>
+<td class="num">{{ (l.debit if l.debit else l.credit)|big }}</td><td>{% if l.credit and not l.debit %}<span class="chipst ok">Paid</span>{% else %}<span class="chipst warn">On credit</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="empty">No entries yet.</td></tr>{% endfor %}</tbody></table></div></section>
+</div>
+<section class="section"><header><h2>Credit customers ({{ rows|length }})</h2><input type="search" placeholder="Search company, mobile or vehicle" data-filter="#ptable" style="max-width:300px"></header>
+<div class="body flush tablewrap"><table id="ptable"><thead><tr><th>Customer</th><th>Mobile</th><th class="num">Credit limit</th><th class="num">Used</th><th>Utilisation</th><th class="num">Available</th><th>Due date</th><th>Repayment status</th></tr></thead><tbody>
+{% for p in rows %}{% set lim = p.credit_limit|float %}{% set bal = p.balance|float %}
+<tr>
+  <td><a href="{{ url_for('parties.detail', pid=p.id) }}" class="prod" style="text-decoration:none;color:inherit"><span class="avatar2" style="--ac:{{ ['#1E4FD8','#0E9F9B','#7C4DFF','#F59E0B','#16A34A','#E11D74'][p.id % 6] }}">{{ p.name[:1]|upper }}</span>
+    <div><b>{{ p.name }}</b>{% if not p.active %} <span class="badge">inactive</span>{% endif %}<small>{{ (p.vehicles or '')[:40] }}{% if p.vehicles and p.vehicles|length > 40 %}…{% endif %}</small></div></a></td>
   <td>{{ p.mobile }}</td>
-  <td class="num {% if p.balance > 0 %}neg{% elif p.balance < 0 %}pos{% endif %}"><b>{{ p.balance|inr }}</b>{% if p.balance < 0 %}<br><small>advance</small>{% endif %}</td>
-  <td>{{ p.last_payment|d if p.last_payment else '—' }}</td><td>{{ p.last_credit|d if p.last_credit else '—' }}</td></tr>
-{% else %}<tr><td colspan="5" class="empty">No parties yet.</td></tr>{% endfor %}</tbody></table></div>
-{% if can('parties_manage') %}<details class="add" {% if not rows %}open{% endif %}><summary>Add a party</summary><div class="body">
+  <td class="num">{{ p.credit_limit|big if lim else '—' }}</td>
+  <td class="num {% if bal > 0 %}neg{% elif bal < 0 %}pos{% endif %}"><b>{{ p.balance|big }}</b>{% if bal < 0 %}<br><small>advance</small>{% endif %}</td>
+  <td>{% if p.util is not none %}<div class="util {{ 'over' if p.util > 100 else ('hi' if p.util >= 80 else '') }}"><i style="width:{{ [p.util, 100]|min }}%"></i></div><small>{{ p.util }}%</small>{% else %}<small class="muted">no limit</small>{% endif %}</td>
+  <td class="num">{{ ((lim - [bal, 0]|max)|big) if lim else '—' }}</td>
+  <td>{{ p.due_date|d if p.due_date else '—' }}</td>
+  <td>{% if p.status == 'overdue' %}<span class="chipst bad">Overdue</span>{% elif p.status == 'soon' %}<span class="chipst warn">Due soon</span>{% elif p.status == 'ontime' %}<span class="chipst ok">On time</span>{% else %}<span class="chipst mute">{{ 'Advance' if bal < 0 else 'Nothing due' }}</span>{% endif %}
+    {% if lim and bal > lim %} <span class="chipst bad">Over limit</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="8" class="empty">No credit customers yet.</td></tr>{% endfor %}</tbody></table></div>
+{% if can('parties_manage') %}<details class="add" id="addparty" {% if not rows %}open{% endif %}><summary>Add a credit customer</summary><div class="body">
 <form method="post" action="{{ url_for('parties.new') }}">{{ hidden() }}<div class="fields">
   <div><label>Name</label><input name="name" required maxlength="100"></div>
   <div><label>Mobile (for WhatsApp)</label><input name="mobile" inputmode="tel" maxlength="14"></div>

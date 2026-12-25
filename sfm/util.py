@@ -65,6 +65,18 @@ def crore(value):
     return f"₹ {v.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f} Cr"
 
 
+def short_inr(value):
+    """Card-size rupees: ₹1.24 Cr, ₹4.86 L, ₹18,420."""
+    v = Decimal(value or 0)
+    sign = "−" if v < 0 else ""
+    a = abs(v)
+    if a >= 10000000:
+        return f"{sign}₹{(a / 10000000).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)} Cr"
+    if a >= 100000:
+        return f"{sign}₹{(a / 100000).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)} L"
+    return sign + inr(a, decimals=0)
+
+
 def rs(value, symbol=True):
     """Whole-rupee display: ₹9,082"""
     return inr(value, symbol=symbol, decimals=0)

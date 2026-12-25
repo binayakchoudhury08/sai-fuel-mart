@@ -1,13 +1,59 @@
-{% extends "base.html" %}{% from "_macros.html" import hidden, void with context %}{% from "_head.html" import head %}{% block title %}Lube stock{% endblock %}
+{% extends "base.html" %}{% from "_macros.html" import hidden, void with context %}{% from "_head.html" import head %}{% from "_art.html" import bottle, kcard, donut with context %}{% block title %}Lubricants{% endblock %}
 {% block content %}
-<div class="pagehead">{{ head('oil', '--c-lube', 'Lube stock notebook', 'Opening + arrived − sold = left. Count the shelf and write it here.') }}
+<div class="pagehead"><div class="grow"><div><h1>Lubricants &amp; retail inventory</h1><p>Stock by product, margins, reorder and the daily stock notebook.</p></div></div>
+{% if can('lube_stock') %}<a class="btn secondary" href="#notebook" data-show-link="notebook">Record stock</a>{% endif %}
+{% if can('purchases') and ep_on('purchases.new_bill') %}<a class="btn" href="{{ url_for('purchases.new_bill') }}">New purchase bill</a>{% endif %}
 <div class="datenav"><a class="btn secondary small" href="?d={{ prev_day.isoformat() }}" aria-label="Previous day">‹</a>
 <input type="date" value="{{ d.isoformat() }}" max="{{ today.isoformat() }}" data-gotodate="/lube?d=__D__" aria-label="Date">
 {% if next_day %}<a class="btn secondary small" href="?d={{ next_day.isoformat() }}" aria-label="Next day">›</a>{% endif %}</div></div>
-
-<div class="stats"><div><b>{{ products|selectattr('active')|list|length }}</b><span>Products</span></div><div><b>{{ value|inr }}</b><span>Stock value at selling rate</span></div>
-<div><b class="{% if low %}neg{% endif %}">{{ low|length }}</b><span>At or below reorder level</span></div></div>
-
+{% set today_sale = sales7[-1].amt %}{% set prev_sale = sales7[-2].amt %}
+<div class="kgrid">
+  {{ kcard('oil', '#1E4FD8', 'Inventory value', value|big, 'at selling rate') }}
+  {{ kcard('tank', '#16A34A', 'Units in stock', units|qty(0), (products|selectattr('active')|list|length) ~ ' products') }}
+  {{ kcard('chart', '#0E9F9B', 'Lube sales ' ~ ('today' if d == today else d.strftime('%d %b')), today_sale|big, 'vs ' ~ (prev_sale|big) ~ ' the day before') }}
+  {{ kcard('bell', '#F59E0B', 'Low-stock SKUs', low|length, 'at or below reorder level', 'Reorder' if low else 'All good', 'warn' if low else '') }}
+</div>
+<nav class="tabs" data-tabs><a href="#stock" data-show="stock">Product stock</a>{% if can('lube_stock') %}<a href="#notebook" data-show="notebook">Stock notebook</a>{% endif %}<a href="#moves" data-show="moves">Stock movement</a></nav>
+{% set CATC = {'Engine oil':'#1E4FD8','Gear oil':'#0EA5E9','Grease':'#16A34A','Coolant':'#F59E0B','Brake / other fluids':'#E11D74','Others':'#7C4DFF'} %}
+<div class="pgrid" id="stock" data-tab="stock">
+<section class="panel"><header><h2>Product stock</h2><input type="search" placeholder="Search product" data-filter="#ps" style="max-width:240px;min-height:38px"></header>
+<div class="tablewrap"><table id="ps"><thead><tr><th>Product</th><th class="num">Opening</th><th class="num">Received</th><th class="num">Sold</th><th class="num">Closing</th><th class="num">MRP (₹)</th><th class="num">Dealer cost (₹)</th><th class="num">Margin</th><th>Status</th></tr></thead><tbody>
+{% for p in products if p.active %}{% set cost = p.purchase_rate|float %}{% set mrp = p.sale_rate|float %}
+<tr><td><div class="prod">{{ bottle(p.name, p.unit) }}<div><b>{{ p.name }}</b><small>{{ lube_category(p.name) }} · {{ p.unit }}</small></div></div></td>
+  <td class="num">{{ p.opening|qty(0) }}</td><td class="num">{{ p.added|qty(0) }}</td><td class="num">{{ p.sold|qty(0) }}</td><td class="num"><b>{{ p.left_qty|qty(0) }}</b></td>
+  <td class="num">{{ p.sale_rate|inr(False) }}</td><td class="num">{{ p.purchase_rate|inr(False) if cost else '—' }}</td>
+  <td class="num {{ 'pos' if cost and mrp > cost }}">{{ (((mrp - cost) / mrp * 100)|round(1) ~ '%') if cost and mrp else '—' }}</td>
+  <td>{% if p.stock <= 0 %}<span class="chipst bad">Out of stock</span>{% elif p.stock <= p.reorder_level %}<span class="chipst warn">Low stock</span>{% else %}<span class="chipst ok">In stock</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="empty">No products yet. Add them under “Stock notebook”.</td></tr>{% endfor %}</tbody></table></div></section>
+<div class="stackcol">
+<section class="panel"><header><h2>Category stock breakdown</h2></header>
+{% set parts = [] %}{% for k, v in cats.items() if v > 0 %}{% set _ = parts.append((k, v|float, CATC.get(k, '#7C4DFF'))) %}{% endfor %}
+<div class="dwrap">{{ donut(parts, units|qty(0), 'UNITS', 'lc') }}
+<ul class="dlegend">{% set tot = (units|float) or 1 %}{% for k, v, c in parts %}<li><i style="background:{{ c }}"></i>{{ k }}<span>{{ v|round(0)|int }} ({{ (v / tot * 100)|round(1) }}%)</span></li>{% else %}<li class="muted">No stock yet</li>{% endfor %}</ul></div></section>
+<section class="panel"><header><h2>Low-stock reorder suggestions</h2></header>
+<div class="tablewrap"><table class="mini"><thead><tr><th>Product</th><th class="num">Closing</th><th class="num">Reorder</th><th class="num">Suggested</th></tr></thead><tbody>
+{% for p in low %}<tr><td>{{ p.name }}</td><td class="num">{{ p.stock|qty(0) }}</td><td class="num">≤ {{ p.reorder_level|qty(0) }}</td><td class="num"><b style="color:var(--brand)">{{ [(p.reorder_level|float) * 2 - (p.stock|float), 1]|max|round(0)|int }} units</b></td></tr>
+{% else %}<tr><td colspan="4" class="empty">Nothing to reorder.</td></tr>{% endfor %}</tbody></table></div></section>
+{% if low %}<div class="alertcard warn"><span class="ai"><svg><use href="#i-bell"/></svg></span><div class="t"><b>{{ low|length }} product(s) need reorder</b><small>Make a purchase bill when stock arrives.</small></div></div>{% endif %}
+</div>
+</div>
+<div class="grid2" data-tab="stock" style="margin-top:16px">
+<section class="panel"><header><h2>7-day sales &amp; margin</h2></header>
+{% set mx = (sales7|map(attribute='amt')|max) or 1 %}
+<svg class="linechart" viewBox="0 0 440 210" role="img" aria-label="Lube sales last 7 days">
+  <g class="g">{% for k in range(5) %}<line x1="56" x2="430" y1="{{ 20 + k * 40 }}" y2="{{ 20 + k * 40 }}"/><text x="50" y="{{ 24 + k * 40 }}" text-anchor="end">₹{{ ((mx * (4 - k) / 4) / 1000)|round(1) }}k</text>{% endfor %}</g>
+  {% for x in sales7 %}{% set h = (x.amt / mx * 160)|float %}{% set cx = 82 + loop.index0 * 52 %}
+  <rect x="{{ cx - 17 }}" y="{{ 180 - h }}" width="34" height="{{ h }}" rx="5" fill="#BFD1FF"><title>{{ x.d|d }}: {{ x.amt|inr }}</title></rect>
+  {% if x.amt %}<text x="{{ cx }}" y="{{ 174 - h }}" text-anchor="middle" style="font-weight:700;fill:#33415C">{{ x.amt|big }}</text>{% endif %}
+  {% if x.margin is not none %}<text x="{{ cx }}" y="168" text-anchor="middle" style="font-weight:700;fill:#0F6B3D">{{ x.margin }}%</text>{% endif %}
+  <text x="{{ cx }}" y="200" text-anchor="middle">{{ x.d.strftime('%d %b') }}</text>{% endfor %}
+</svg><p class="hint" style="padding:0 18px 12px;margin:0">Bars: lube sales. Green %: margin (where the dealer cost is filled in).</p></section>
+<section class="panel"><header><h2>Recently received stock</h2>{% if can('purchases') and ep_on('purchases.index') %}<a href="{{ url_for('purchases.index') }}">View all ›</a>{% endif %}</header>
+<div class="tablewrap"><table class="mini"><thead><tr><th>Received on</th><th>Bill / supplier</th><th class="num">Items</th><th class="num">Qty</th><th class="num">Value (₹)</th></tr></thead><tbody>
+{% for a in arrivals %}<tr><td>{{ a.business_date|d }}</td><td>{{ a.ref or '—' }}</td><td class="num">{{ a.n_items }}</td><td class="num">{{ a.qty|qty(0) }}</td><td class="num"><b>{{ a.value|inr(False) }}</b></td></tr>
+{% else %}<tr><td colspan="5" class="empty">No stock received yet.</td></tr>{% endfor %}</tbody></table></div></section>
+</div>
+<div id="notebook" data-tab="notebook">
 <section class="section" style="--sc:var(--c-lube)"><header><h2><span class="n">✎</span>Notebook for {{ d.strftime('%d %b %Y') }}</h2><input type="search" placeholder="Find product" data-filter="#nb" style="max-width:220px"></header>
 <form method="post" action="{{ url_for('lube.notebook') }}">{{ hidden() }}<input type="hidden" name="business_date" value="{{ d.isoformat() }}">
 <div class="body flush tablewrap"><table id="nb"><thead><tr><th>Product</th><th class="num">Opening</th><th class="num">+ Arrived</th><th class="num">− Sold</th><th class="num">= Left</th>
@@ -36,7 +82,8 @@
 <label>Reorder at</label><input name="reorder_level" value="{{ p.reorder_level }}"><label>Status</label><select name="active"><option value="1">Active</option><option value="0" {% if not p.active %}selected{% endif %}>Hidden</option></select>
 <button class="btn small">Save</button></form></details></td></tr>{% endfor %}</tbody></table></div></details></section>{% endif %}
 
-<section class="section"><header><h2>What happened on {{ d.strftime('%d %b') }}</h2>{% if can('reports') %}<a class="btn small secondary" href="{{ url_for('reports.lube_xlsx') }}">Excel</a>{% endif %}</header><div class="body flush tablewrap"><table><thead><tr><th>Product</th><th>Type</th><th class="num">Qty</th><th class="num">Amount</th><th>Details</th><th></th></tr></thead><tbody>
+</div>
+<section class="section" id="moves" data-tab="moves"><header><h2>What happened on {{ d.strftime('%d %b') }}</h2>{% if can('reports') %}<a class="btn small secondary" href="{{ url_for('reports.lube_xlsx') }}">Excel</a>{% endif %}</header><div class="body flush tablewrap"><table><thead><tr><th>Product</th><th>Type</th><th class="num">Qty</th><th class="num">Amount</th><th>Details</th><th></th></tr></thead><tbody>
 {% for m in moves %}<tr class="{% if m.voided %}void{% endif %}"><td>{{ m.product_name }}</td><td>{{ {'sale':'Sold','purchase':'Arrived','adjust':'Count / adjust','return':'Return','opening':'Opening'}[m.kind] }}</td>
 <td class="num {% if m.qty < 0 %}neg{% else %}pos{% endif %}">{{ '+' if m.qty > 0 }}{{ m.qty|qty }}</td><td class="num">{{ m.amount|inr if m.amount else '' }}</td>
 <td><small>{{ m.pay_mode or '' }}{% if m.party_name %} – {{ m.party_name }}{% endif %} {{ m.remarks }} · {{ m.created_by }}{% if m.voided %} · cancelled: {{ m.void_reason }}{% endif %}</small></td>

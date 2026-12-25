@@ -24,11 +24,50 @@ bp = Blueprint("parties", __name__)
 @bp.route("/parties")
 @login_required("accounts_view")
 def index():
+    from ..books import overdue_items
+    t = today()
+    buckets = [("Current (0–7 days)", 0, 7, "#22C55E"), ("8–15 days", 8, 15, "#FBBF24"), ("16–30 days", 16, 30, "#F59E0B"),
+               ("31–60 days", 31, 60, "#F87171"), ("> 60 days", 61, 10 ** 6, "#DC2626")]
+    aging = {b[0]: ZERO for b in buckets}
     with db.tx() as cur:
-        rows = party_balances(cur)
+        rows = [dict(r) for r in party_balances(cur)]
+        cur.execute("SELECT id, free_days FROM parties")
+        free = {r["id"]: int(r["free_days"] or 0) for r in cur.fetchall()}
+        for r in rows:
+            r["util"] = None
+            if r["credit_limit"] and Decimal(r["credit_limit"]) > 0:
+                r["util"] = int(max(Decimal(r["balance"]), ZERO) / Decimal(r["credit_limit"]) * 100)
+            r["status"], r["due_date"] = ("paid", None)
+            if Decimal(r["balance"]) > 0:
+                items = overdue_items(cur, r["id"], 0, t)
+                for it in items:
+                    for name, lo, hi, _ in buckets:
+                        if lo <= it["days_over"] <= hi:
+                            aging[name] += it["amount"]
+                if items:
+                    terms = free.get(r["id"]) or 30
+                    due = items[0]["date"] + timedelta(days=terms)
+                    r["due_date"] = due
+                    r["status"] = "overdue" if due < t else ("soon" if (due - t).days <= 7 else "ontime")
+        cur.execute("""SELECT COALESCE(SUM(credit), 0) AS n FROM party_lines
+                       WHERE NOT voided AND kind='payment' AND business_date >= %s""", (t.replace(day=1),))
+        collected = cur.fetchone()["n"]
+        lm_end = t.replace(day=1) - timedelta(days=1)
+        cur.execute("""SELECT COALESCE(SUM(credit), 0) AS n FROM party_lines
+                       WHERE NOT voided AND kind='payment' AND business_date BETWEEN %s AND %s""",
+                    (lm_end.replace(day=1), lm_end.replace(day=min(t.day, lm_end.day))))
+        collected_prev = cur.fetchone()["n"]
+        cur.execute("""SELECT l.business_date, l.kind, l.debit, l.credit, p.name, p.id AS pid FROM party_lines l
+                       JOIN parties p ON p.id=l.party_id WHERE NOT l.voided AND l.kind <> 'opening'
+                       ORDER BY l.business_date DESC, l.id DESC NULLS LAST LIMIT 7""")
+        ledger = cur.fetchall()
     total_due = sum((Decimal(r["balance"]) for r in rows if Decimal(r["balance"]) > 0), ZERO)
     advance = sum((-Decimal(r["balance"]) for r in rows if Decimal(r["balance"]) < 0), ZERO)
-    return render_template("parties/index.html", rows=rows, total_due=total_due, advance=advance)
+    limit_total = sum((Decimal(r["credit_limit"] or 0) for r in rows), ZERO)
+    overdue = sum((v for k, v in aging.items() if not k.startswith("Current")), ZERO)
+    return render_template("parties/index.html", rows=rows, total_due=total_due, advance=advance, aging=aging,
+                           buckets=buckets, collected=collected, collected_prev=collected_prev, ledger=ledger,
+                           limit_total=limit_total, overdue=overdue, KIND=PARTY_KIND_LABEL)
 
 
 def _party_form():
