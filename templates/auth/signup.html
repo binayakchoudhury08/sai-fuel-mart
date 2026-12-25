@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% from "auth/_shell.html" import authpage with context %}{% block title %}{{ 'Get FleetPump' if console else 'Create account' }}{% endblock %}
+{% block bare %}{% call authpage('signup', 'refuel') %}
+<form method="post" class="a2-form" autocomplete="on">
+  {% if console %}<h1>Get FleetPump for your pump</h1><p class="muted">Tell us about your pump. BR LABS will call you and set it up.</p>
+  {% else %}<h1>Create your account</h1><p class="muted">The owner checks and approves every new account.</p>{% endif %}
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div class="a2-hp" aria-hidden="true"><label>Website</label><input name="website" tabindex="-1" autocomplete="off"></div>
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+  <div class="a2-grid">
+    <div class="a2-field"><label for="fn">Full name</label><input id="fn" name="full_name" value="{{ f.get('full_name','') }}" autocomplete="name" required></div>
+    <div class="a2-field"><label for="ph">Mobile number</label><input id="ph" name="phone" value="{{ f.get('phone','') }}" inputmode="tel" autocomplete="tel" placeholder="10-digit mobile" required></div>
+    {% if console %}
+    <div class="a2-field"><label for="pn">Petrol pump name</label><input id="pn" name="pump_name" value="{{ f.get('pump_name','') }}" placeholder="e.g. Shree Ram Fuels" required></div>
+    <div class="a2-field"><label for="ct">City / district</label><input id="ct" name="city" value="{{ f.get('city','') }}"></div>
+    <div class="a2-field a2-wide"><label for="em">Email</label><input id="em" type="email" name="email" value="{{ f.get('email','') }}" autocomplete="email"></div>
+    {% else %}
+    <div class="a2-field a2-wide"><label>I work here as</label>
+      <div class="a2-roles">
+        <label><input type="radio" name="role_wanted" value="operator" {% if f.get('role_wanted','operator') == 'operator' %}checked{% endif %}><span><b>Staff</b><small>Readings, cash, credit slips</small></span></label>
+        <label><input type="radio" name="role_wanted" value="manager" {% if f.get('role_wanted') == 'manager' %}checked{% endif %}><span><b>Manager</b><small>Entry, checking, reports</small></span></label>
+      </div></div>
+    {% endif %}
+    {% if not console %}
+    <div class="a2-field a2-wide"><label for="un">Choose a username</label><input id="un" name="username" value="{{ f.get('username','') }}" autocapitalize="none" autocomplete="username" pattern="[A-Za-z0-9._\-]{3,40}" placeholder="letters and numbers, e.g. ramesh.k" required></div>
+    <div class="a2-field"><label for="pw">Password</label><div class="a2-input"><input id="pw" type="password" name="password" minlength="8" autocomplete="new-password" placeholder="8+ characters" required><button type="button" class="a2-eye" data-eye="pw">Show</button></div></div>
+    <div class="a2-field"><label for="pw2">Password again</label><input id="pw2" type="password" name="password2" minlength="8" autocomplete="new-password" required></div>
+    {% endif %}
+    <div class="a2-field a2-wide"><label for="nt">Note for the {{ 'team' if console else 'owner' }} <small>(optional)</small></label><input id="nt" name="note" value="{{ f.get('note','') }}" maxlength="300" placeholder="{{ 'How many pumps, best time to call' if console else 'e.g. night shift, pump 2' }}"></div>
+  </div>
+  <button class="btn a2-submit">{{ 'Send request' if console else 'Request account' }}</button>
+  <p class="a2-alt">Already have an account? <a href="{{ url_for('auth.login') }}">Sign in</a></p>
+</form>
+{% endcall %}{% include "auth/_eye.html" %}{% endblock %}

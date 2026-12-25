@@ -2,7 +2,28 @@
 {% block content %}
 {{ settings_tabs('users') }}
 <div class="pagehead"><div class="grow"><h1>User accounts</h1>
-<p>Give every person their own login so the audit log shows who did what. Never share the owner login.</p></div></div>
+<p>Give every person their own login so the audit log shows who did what. Staff can also ask for an account from the sign-in page ({{ url_for('auth.signup', _external=True) }}) — it waits here for you.</p></div></div>
+{% if reqs %}<div class="section reqbox"><header><h2><span class="n" style="--sc:#E11D48">{{ reqs|length }}</span>Waiting for you — sign-up and password requests</h2></header>
+<div class="body flush">{% for r in reqs %}<div class="reqrow">
+  <span class="avatar2" style="--ac:{{ ['#1E4FD8','#0E9F9B','#7C4DFF','#F59E0B','#16A34A','#E11D74'][r.id % 6] }}">{{ ((r.full_name or r.username)[:1])|upper }}</span>
+  <div class="rq-t">{% if r.kind == 'signup' %}<b>{{ r.full_name }}</b> <span class="badge submitted">{{ 'Wants FleetPump' if console else 'New account' }}</span>
+      <small>{% if console %}{{ r.pump_name }}{% if r.city %}, {{ r.city }}{% endif %} · {% else %}@{{ r.username }} · asked for {{ ROLE_LABEL.get(r.role_wanted, r.role_wanted) }} · {% endif %}📞 {{ r.phone }}{% if r.email %} · {{ r.email }}{% endif %} · {{ r.created_at.strftime('%d %b, %I:%M %p') }}</small>
+    {% else %}<b>@{{ r.username }}</b> <span class="badge open">Forgot password</span>
+      <small>{% if r.phone %}📞 {{ r.phone }} · {% endif %}{{ r.created_at.strftime('%d %b, %I:%M %p') }}</small>{% endif %}
+    {% if r.note %}<small class="rq-note">“{{ r.note }}”</small>{% endif %}</div>
+  <div class="rq-act">
+    {% if r.kind == 'signup' and console %}
+      <form method="post" action="{{ url_for('auth.user_request', rid=r.id) }}">{{ csrf() }}<input type="hidden" name="action" value="approve"><button class="btn small">Make owner account</button></form>
+    {% elif r.kind == 'signup' %}
+      <form method="post" action="{{ url_for('auth.user_request', rid=r.id) }}" class="rq-form">{{ csrf() }}<input type="hidden" name="action" value="approve">
+        <select name="role">{% for ro in roles %}<option value="{{ ro }}" {% if ro == r.role_wanted %}selected{% endif %}>{{ ROLE_LABEL[ro] }}</option>{% endfor %}</select>
+        <button class="btn small">Approve</button></form>
+    {% else %}
+      <form method="post" action="{{ url_for('auth.user_request', rid=r.id) }}" class="rq-form">{{ csrf() }}<input type="hidden" name="action" value="reset">
+        <input name="password" minlength="8" required placeholder="Temporary password"><button class="btn small">Set</button></form>
+    {% endif %}
+    <form method="post" action="{{ url_for('auth.user_request', rid=r.id) }}">{{ csrf() }}<input type="hidden" name="action" value="reject"><button class="btn small secondary">Remove</button></form>
+  </div></div>{% endfor %}</div></div>{% endif %}
 <div class="section"><div class="body flush tablewrap"><table>
 <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>
 {% for u in rows %}<tr>

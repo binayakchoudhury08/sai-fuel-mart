@@ -44,6 +44,18 @@ def compute(cur, can):
     def add(sev, title, detail, link, area):
         A.append({"sev": sev, "title": title, "detail": detail, "link": link, "area": area})
 
+    # ---- people asking for an account / password help (sign-in page)
+    if can("users"):
+        try:
+            cur.execute("SELECT kind, COUNT(*) AS n FROM access_requests WHERE status='pending' GROUP BY kind")
+            for r in cur.fetchall():
+                if r["kind"] == "signup":
+                    add("medium", f"{r['n']} new account request(s)", "Approve or remove them in Users.", "/users", "Users")
+                else:
+                    add("high", f"{r['n']} password help request(s)", "Set a temporary password in Users.", "/users", "Users")
+        except Exception:
+            pass
+
     # ---- tanks
     if can("tanks") or can("reports") or can("closing_enter"):
         rows = tank_series(cur, t - timedelta(days=1), t)

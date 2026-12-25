@@ -1,17 +1,19 @@
-{% extends "base.html" %}{% from "_logo.html" import logo %}{% block title %}Sign in{% endblock %}
-{% block bare %}<div class="lpage">
-{% include "auth/_landing.html" %}
-<div class="lside"><form class="lbox" method="post">
-  <div class="brand">{{ logo(46) }}<span><b>{{ station_name }}</b><small>Management system</small></span></div>
-  <h1>Welcome back</h1><p class="muted">Sign in to continue.</p>
+{% extends "base.html" %}{% from "auth/_shell.html" import authpage with context %}{% block title %}Sign in{% endblock %}
+{% block bare %}{% call authpage('signin') %}
+<form method="post" class="a2-form">
+  <h1>Welcome back</h1><p class="muted">Sign in to {{ station_name }}.</p>
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
   {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
   {% with msgs = get_flashed_messages(with_categories=true) %}{% for c,m in msgs %}<div class="flash {{ c }}">{{ m }}</div>{% endfor %}{% endwith %}
-  <div class="stack">
-    <div><label for="u">Username</label><input id="u" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" required autofocus></div>
-    <div><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required></div>
-    <label class="check"><input type="checkbox" name="remember" value="1" checked> Keep me signed in on this device</label>
-    <button class="btn" style="width:100%;min-height:50px">Sign in</button>
-  </div>
-  <p class="hint" style="margin-top:18px;text-align:center">Forgot your password? Ask the owner to reset it.</p>
-</form></div></div>{% endblock %}
+  <div class="a2-field"><label for="u">Username</label>
+    <div class="a2-input"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    <input id="u" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" placeholder="e.g. ramesh" required autofocus></div></div>
+  <div class="a2-field"><div class="a2-lrow"><label for="p">Password</label><a href="{{ url_for('auth.forgot') }}">Forgot password?</a></div>
+    <div class="a2-input"><svg viewBox="0 0 24 24"><path d="M6 10V8a6 6 0 1 1 12 0v2M5 10h14v11H5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+    <input id="p" type="password" name="password" autocomplete="current-password" placeholder="Your password" required>
+    <button type="button" class="a2-eye" data-eye="p" aria-label="Show password">Show</button></div></div>
+  <label class="check"><input type="checkbox" name="remember" value="1" checked> Keep me signed in on this device</label>
+  <button class="btn a2-submit">Sign in</button>
+  <p class="a2-alt">New here? <a href="{{ url_for('auth.signup') }}">{{ 'Get FleetPump for your pump' if fleet_console else 'Ask for an account' }}</a></p>
+</form>
+{% endcall %}{% include "auth/_eye.html" %}{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% from "auth/_shell.html" import authpage with context %}{% block title %}Request sent{% endblock %}
+{% block bare %}{% call authpage('sent', 'refuel') %}
+<div class="a2-form a2-done">
+  <span class="a2-tick"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+  {% if kind == 'signup' %}
+  <h1>Request sent</h1>
+  <p class="muted">{% if fleet_console %}Thank you. BR LABS will call you on the number you gave to set up FleetPump for your pump.{% else %}The owner will see it under <b>Settings → Users</b>. Once they approve it, sign in with the username and password you chose.{% endif %}</p>
+  {% else %}
+  <h1>Request sent</h1>
+  <p class="muted">If that username exists, the {{ 'admin' if fleet_console else 'owner' }} will set a temporary password and tell you. You will choose a new password when you sign in.</p>
+  {% endif %}
+  <a class="btn a2-submit" href="{{ url_for('auth.login') }}">Back to sign in</a>
+</div>
+{% endcall %}{% endblock %}

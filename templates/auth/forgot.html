@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% from "auth/_shell.html" import authpage with context %}{% block title %}Password help{% endblock %}
+{% block bare %}{% call authpage('forgot', 'tanker') %}
+<form method="post" class="a2-form">
+  <a class="a2-back" href="{{ url_for('auth.login') }}">← Back to sign in</a>
+  <h1>Forgot your password?</h1><p class="muted">Send a request to the {{ 'admin' if fleet_console else 'owner' }}. They will set a temporary password and tell you; you choose a new one when you sign in.</p>
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div class="a2-hp" aria-hidden="true"><label>Website</label><input name="website" tabindex="-1" autocomplete="off"></div>
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+  <div class="a2-field"><label for="u">Your username</label><input id="u" name="username" value="{{ f.get('username','') }}" autocapitalize="none" autocomplete="username" required autofocus></div>
+  <div class="a2-field"><label for="ph">Mobile number <small>(so they can call you)</small></label><input id="ph" name="phone" value="{{ f.get('phone','') }}" inputmode="tel" autocomplete="tel"></div>
+  <button class="btn a2-submit">Send request</button>
+  <p class="a2-alt">Remembered it? <a href="{{ url_for('auth.login') }}">Sign in</a></p>
+</form>
+{% endcall %}{% endblock %}

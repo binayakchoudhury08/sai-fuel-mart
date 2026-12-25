@@ -75,16 +75,16 @@ kbd{font:12px ui-monospace,monospace;border:1px solid var(--line);border-bottom-
 <div class="fh">
 <div class="fh-head"><div class="grow"><h1>Fleet control</h1>
 <p>{{ pumps|length }} pump{{ '' if pumps|length == 1 else 's' }} · console {{ version }}{% if ov.sha %} · newest code <code>{{ ov.sha }}</code>{% endif %} · <kbd>Ctrl</kbd>+<kbd>K</kbd> to jump anywhere</p></div>
-<div class="btnrow"><button type="button" class="btn secondary" id="pingall">📡 Check all pumps now</button>
-<a class="btn" href="{{ url_for('fleet.new') }}">➕ Generate a pump</a></div></div>
+<div class="btnrow"><button type="button" class="btn secondary" id="pingall">Check all pumps now</button>
+<a class="btn" href="{{ url_for('fleet.new') }}">Generate a pump</a></div></div>
 
 {% set c = ov.counts %}
 <div class="fh-kpis">
-<div class="fh-kpi" style="--k:var(--go)"><small>Online now</small><b>{{ c.online }}<span class="sub"> / {{ pumps|length }}</span></b><span class="sub">{{ c.idle }} quiet · {{ c.offline }} offline</span></div>
-<div class="fh-kpi" style="--k:var(--warn)"><small>Needs attention</small><b>{{ ov.attention|length }}</b><span class="sub">licences, offline, not launched</span></div>
-<div class="fh-kpi" style="--k:var(--brand)"><small>Monthly revenue</small><b>₹{{ '{:,.0f}'.format(ov.mrr) }}</b><span class="sub">₹{{ '{:,.0f}'.format(ov.arr) }} a year · active pumps</span></div>
-<div class="fh-kpi" style="--k:var(--c-transport)"><small>Fuel sold · 7 days</small><b>{{ '{:,.0f}'.format(ov.litres_7d) }} L</b><span class="sub">₹{{ '{:,.0f}'.format(ov.sales_7d) }} across all pumps</span></div>
-<div class="fh-kpi" style="--k:var(--brand-2)"><small>On newest code</small><b>{{ ov.latest }}<span class="sub"> / {{ pumps|length }}</span></b><span class="sub">{{ ov.behind }} behind · {{ pumps|rejectattr('auto_update')|list|length }} held</span></div>
+<div class="fh-kpi" style="--k:var(--go)"><span class="kico"><svg><use href="#i-station"/></svg></span><small>Online now</small><b>{{ c.online }}<span class="sub"> / {{ pumps|length }}</span></b><span class="sub">{{ c.idle }} quiet · {{ c.offline }} offline</span></div>
+<div class="fh-kpi" style="--k:var(--warn)"><span class="kico"><svg><use href="#i-bell"/></svg></span><small>Needs attention</small><b>{{ ov.attention|length }}</b><span class="sub">licences, offline, not launched</span></div>
+<div class="fh-kpi" style="--k:var(--brand)"><span class="kico"><svg><use href="#i-rupee"/></svg></span><small>Monthly revenue</small><b>₹{{ '{:,.0f}'.format(ov.mrr) }}</b><span class="sub">₹{{ '{:,.0f}'.format(ov.arr) }} a year · active pumps</span></div>
+<div class="fh-kpi" style="--k:var(--c-transport)"><span class="kico"><svg><use href="#i-pump"/></svg></span><small>Fuel sold · 7 days</small><b>{{ '{:,.0f}'.format(ov.litres_7d) }} L</b><span class="sub">₹{{ '{:,.0f}'.format(ov.sales_7d) }} across all pumps</span></div>
+<div class="fh-kpi" style="--k:var(--brand-2)"><span class="kico"><svg><use href="#i-refresh"/></svg></span><small>On newest code</small><b>{{ ov.latest }}<span class="sub"> / {{ pumps|length }}</span></b><span class="sub">{{ ov.behind }} behind · {{ pumps|rejectattr('auto_update')|list|length }} held</span></div>
 </div>
 
 <div class="fh-grid">
@@ -142,7 +142,7 @@ kbd{font:12px ui-monospace,monospace;border:1px solid var(--line);border-bottom-
 <button class="btn small">Apply</button><button type="button" class="btn small secondary" id="bulkclear">Clear</button></div>
 </form>
 
-<section class="fh-panel"><header><h2>🔁 Rollout</h2>{% if ov.sha_when %}<small>{{ ov.sha_when[:10] }}</small>{% endif %}</header><div class="pad fh-roll">
+<section class="fh-panel"><header><h2>Rollout</h2>{% if ov.sha_when %}<small>{{ ov.sha_when[:10] }}</small>{% endif %}</header><div class="pad fh-roll">
 {% set pct = ((ov.latest / pumps|length * 100)|round|int) if pumps else 0 %}
 <div class="fh-ring" style="--p:{{ pct }}"><span>{{ pct }}%</span></div>
 <div><b>{{ ov.latest }} of {{ pumps|length }} pumps run the newest code</b>{% if ov.sha %} (<code>{{ ov.sha }}</code>){% endif %}<br>
@@ -158,16 +158,16 @@ kbd{font:12px ui-monospace,monospace;border:1px solid var(--line);border-bottom-
 <a class="btn small secondary" href="{{ url_for('fleet.pump', pid=pid) }}{{ '#licence' if act == 'Renew' else '#launch' if act == 'Launch' else '' }}">{{ act }}</a></li>{% endfor %}</ul>
 {% else %}<p class="fh-empty">Every pump is online, licensed and launched. 🎉</p>{% endif %}</section>
 
-<section class="fh-panel"><header><h2>📅 Renewals — next 60 days</h2></header>
+<section class="fh-panel"><header><h2>Renewals — next 60 days</h2></header>
 {% if ov.renewals %}<ul class="fh-list">{% for p, left in ov.renewals %}<li><span class="t"><b>{{ p.name }}</b><br><small>{{ p.valid_until.strftime('%d %b %Y') }} · in {{ left }} days</small></span>
 {% if p.fee_monthly %}<span class="fh-tag">₹{{ '{:,.0f}'.format(p.fee_monthly * 12) }}/yr</span>{% endif %}</li>{% endfor %}</ul>
 {% else %}<p class="fh-empty">No licence ends in the next 60 days.</p>{% endif %}</section>
 
-<section class="fh-panel"><header><h2>🕑 Activity</h2></header>
+<section class="fh-panel"><header><h2>Activity</h2></header>
 {% if ov.feed %}<ul class="fh-list fh-feed">{% for a in ov.feed %}<li><time datetime="{{ a.at.isoformat() }}">{{ a.at.strftime('%d %b %H:%M') }}</time><span class="t">{{ a.summary.replace('Fleet: ', '') }}<br><small>{{ a.username }}</small></span></li>{% endfor %}</ul>
 {% else %}<p class="fh-empty">Nothing yet.</p>{% endif %}</section>
 
-<section class="fh-panel"><details><summary class="pad" style="cursor:pointer">🔧 GitHub update setup (one time)</summary><div class="pad" style="padding-top:0">
+<section class="fh-panel"><details><summary class="pad" style="cursor:pointer">GitHub update setup (one time)</summary><div class="pad" style="padding-top:0">
 <ol style="line-height:1.8;margin:0;padding-left:18px;font-size:14px">
 <li>GitHub token (classic) with <b>repo</b> + <b>workflow</b>.</li>
 <li><b>{{ repo }}</b> → Settings → Secrets and variables → Actions: <code>FLEET_PAT</code> = that token, <code>FLEET_API_TOKEN</code> = <code>{{ token }}</code>; variable <code>FLEET_MASTER_URL</code> = <code>{{ master_url }}</code>.</li>

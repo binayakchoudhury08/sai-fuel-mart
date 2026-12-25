@@ -1,0 +1,6 @@
+<script>
+document.querySelectorAll("[data-eye]").forEach(function (b) {
+  b.addEventListener("click", function () { var i = document.getElementById(b.dataset.eye); var show = i.type === "password";
+    i.type = show ? "text" : "password"; b.textContent = show ? "Hide" : "Show"; });
+});
+</script>

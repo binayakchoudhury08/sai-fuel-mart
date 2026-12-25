@@ -1,3 +1,18 @@
+## 4.3.0 — Professional look, sign-up and password help
+
+- **New sign-in page** with a real pump photo (your own from Settings → Photos if set), and tabs that link
+  **Sign in ↔ Create account**, plus **Forgot password?**.
+- **Create account**: staff/managers ask for an account with their own username and password; nothing is made until the
+  owner approves it in **Settings → Users** (choose the role there). Bell alert while requests wait.
+- **Forgot password**: the request goes to the owner, who sets a temporary password from the same list; the person must
+  change it at sign-in. Unknown usernames get the same answer (nobody can probe usernames).
+- **FleetPump console**: "Get FleetPump" is a call-back request from a pump owner; "Make owner account" opens the owner form
+  already filled in. It never becomes a console login.
+- **Look** (same navy / blue / red colours): solid blue active menu item, menu group labels, top bar with station and date
+  chips, number strips as separate cards with icon tiles, dashboard KPI cards with icon tiles, underline tabs in Accounts &
+  Stock, hub cards with icons, pump photo on the dashboard banner and the sidebar station card, proper icons in the
+  FleetPump console menu.
+
 ## 4.2.0 — One connected chain
 
 - **Lube is warehouse stock**: one stock, at places. Daily Closing lube sales come out of the sales counter (settable);

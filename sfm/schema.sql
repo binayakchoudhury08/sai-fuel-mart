@@ -1327,3 +1327,24 @@ ALTER TABLE pump.tanker_sales ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFA
 ALTER TABLE pump.tanker_sales ADD COLUMN IF NOT EXISTS bowser_id INTEGER REFERENCES pump.bowsers(id);
 ALTER TABLE pump.tanker_sales ADD COLUMN IF NOT EXISTS site TEXT NOT NULL DEFAULT '';
 INSERT INTO pump.settings (key, value) VALUES ('auto_purchase_bill', '1') ON CONFLICT (key) DO NOTHING;
+
+-- ===================== v4.3 sign-up and password-help requests =====================
+-- Anyone can ask for an account (or for password help) from the sign-in page; the owner approves it in Users.
+CREATE TABLE IF NOT EXISTS pump.access_requests (
+    id            SERIAL PRIMARY KEY,
+    kind          TEXT NOT NULL DEFAULT 'signup' CHECK (kind IN ('signup','reset')),
+    full_name     TEXT NOT NULL DEFAULT '',
+    username      TEXT NOT NULL DEFAULT '',
+    phone         TEXT NOT NULL DEFAULT '',
+    email         TEXT NOT NULL DEFAULT '',
+    role_wanted   TEXT NOT NULL DEFAULT 'operator',
+    pump_name     TEXT NOT NULL DEFAULT '',
+    city          TEXT NOT NULL DEFAULT '',
+    note          TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','done')),
+    decided_by    TEXT NOT NULL DEFAULT '',
+    decided_at    TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS access_requests_pending ON pump.access_requests (status, created_at);

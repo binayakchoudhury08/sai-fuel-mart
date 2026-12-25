@@ -13,12 +13,12 @@
  ('bank.index','bank','Bank & POS','--c-accounts', k.bank_open, 'lines not matched'),
  ('loans.index','hand_loans','Hand loans','--c-accounts', k.loans_out|inr, 'people owe · we owe ' ~ (k.loans_in|inr)),
  ('loyalty.index','loyalty','Loyalty','--c-proofs', k.members, 'members · ' ~ (k.points|qty) ~ ' points open'),
- ('taxes.index','reports','GST & VAT','--c-reports', '₹', 'monthly tax summary'),
- ('custom.index','reports','Custom reports','--c-reports', '⚙', 'build your own report'),
- ('notify.index','notify','SMS & e-mail','--c-proofs', '✉', 'receipts, statements, alerts'),
+ ('taxes.index','reports','GST & VAT','--c-reports', 'Open', 'monthly tax summary'),
+ ('custom.index','reports','Custom reports','--c-reports', 'Open', 'build your own report'),
+ ('notify.index','notify','SMS & e-mail','--c-proofs', 'Open', 'receipts, statements, alerts'),
 ] %}
 <div class="hubgrid">{% for e, perm, title, col, big, small in C if allowed(perm)|trim != '' and ep_on(e) %}
-<a class="hubcard" href="{{ url_for(e) }}" style="--mc:var({{ col }})"><h3>{{ title }}</h3><span class="big">{{ big }}</span><small>{{ small }}</small></a>{% endfor %}</div>
+{% set ICO = {"purchases.index": "file", "purchases.vendors": "building", "receipts.index": "rupee", "store.index": "tank", "bowser.index": "truck", "tanker.index": "truck", "tanker.eway": "file", "bank.index": "wallet", "loans.index": "wallet", "loyalty.index": "users", "taxes.index": "chart", "custom.index": "chart", "notify.index": "bell"} %}<a class="hubcard" href="{{ url_for(e) }}" style="--mc:var({{ col }})"><span class="hico2"><svg><use href="#i-{{ ICO.get(e, 'chart') }}"/></svg></span><h3>{{ title }}</h3><span class="big">{{ big }}</span><small>{{ small }}</small></a>{% endfor %}</div>
 <section class="section" style="--sc:var(--c-closing)"><header><h2>Today's counter cash from these books</h2><a class="btn small secondary" href="{{ url_for('day.day_today') }}">Daily Closing</a></header>
 <div class="body flush tablewrap"><table><tbody>{% for x in today_lines %}<tr><td><span class="chip">{{ x.group }}</span></td><td><a href="{{ x.link }}">{{ x.label }}</a></td><td class="num {{ 'pos' if x.amount > 0 else 'neg' }}">{{ '+' if x.amount > 0 else '−' }}{{ (x.amount|abs)|inr }}</td></tr>
 {% else %}<tr><td class="empty">Nothing from these books went in or out of the counter today.</td></tr>{% endfor %}

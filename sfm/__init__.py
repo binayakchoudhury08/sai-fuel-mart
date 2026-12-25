@@ -12,7 +12,7 @@ from .security import (DuplicateSubmit, ROLE_LABEL, can, check_csrf, csrf_token,
 from .util import UserError, fmt_date, inr, qty, today
 
 log = logging.getLogger("sfm")
-VERSION = "4.2.1"
+VERSION = "4.3.0"
 
 
 def _secret_key():
@@ -227,7 +227,7 @@ def create_app():
                 "my_grants": active_grants, "alert_count": alert_count, "now": __import__("sfm.util", fromlist=["now_ist"]).now_ist(),
                 "can": can, "today": today(), "ROLE_LABEL": ROLE_LABEL, "VERSION": VERSION,
                 "station_name": _station_name(), "ep_on": _ep_on, "fleet_master": _fleet_master(), "fleet_console": _fleet_console(),
-                "licence_banner": _licence_banner}
+                "licence_banner": _licence_banner, "photo": __import__("sfm.photos", fromlist=["photo"]).photo}
 
     def _ep_on(endpoint):
         from . import fleet

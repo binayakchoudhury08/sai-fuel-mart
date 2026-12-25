@@ -1,0 +1,42 @@
+{# Sign-in / sign-up / password help: real photo on the left, the form on the right. #}
+{% from "_logo.html" import logo %}
+{% macro authpage(tab, pic='nozzles') -%}
+{% set bg = url_for('main.login_photo') if (login_photo and not fleet_console) else photo('night' if fleet_console else pic) %}
+<div class="auth2">
+  <section class="a2-art" style="background-image:linear-gradient(160deg,rgba(6,16,42,.92) 0%,rgba(10,26,63,.72) 45%,rgba(10,26,63,.35) 100%),url('{{ bg }}')">
+    <a class="a2-brand" href="{{ url_for('auth.login') }}">{{ logo(44) }}<span><b>{{ station_name }}</b><small>{{ 'Petrol pump management, by BR LABS' if fleet_console else 'Station management system' }}</small></span></a>
+    <div class="a2-copy">
+      {% if fleet_console %}<span class="a2-kicker">FleetPump console</span>
+      <h2>Every pump you run,<br>in one console.</h2>
+      <p>Launch a pump, push updates, renew licences and see live sales from all your stations.</p>
+      {% else %}<span class="a2-kicker">{{ station_place() or 'Fuel station' }}</span>
+      <h2>Run the whole station<br>from one screen.</h2>
+      <p>Daily closing, tanks, credit transport, lube, staff and accounts — connected and checked for you.</p>{% endif %}
+      <ul class="a2-feats">
+        {% if fleet_console %}
+        <li><span><svg><use href="#i-pump"/></svg></span><div><b>Launch pumps</b><small>Own GitHub, Vercel &amp; database per pump</small></div></li>
+        <li><span><svg><use href="#i-bolt"/></svg></span><div><b>One-click updates</b><small>New code reaches every pump</small></div></li>
+        <li><span><svg><use href="#i-shield"/></svg></span><div><b>Licences &amp; invoices</b><small>Renewals, reminders, GST invoices</small></div></li>
+        {% else %}
+        <li><span><svg><use href="#i-day"/></svg></span><div><b>Daily closing</b><small>Readings, cash, digital and credit</small></div></li>
+        <li><span><svg><use href="#i-tank"/></svg></span><div><b>Tanks &amp; stock</b><small>Dips, tankers, lube and warehouse</small></div></li>
+        <li><span><svg><use href="#i-truck"/></svg></span><div><b>Credit transport</b><small>Slips, bills and receipts</small></div></li>
+        {% endif %}
+      </ul>
+    </div>
+    <div class="a2-foot"><span>● Live</span><span>{{ now.strftime('%A, %d %b %Y') }}</span></div>
+  </section>
+  <section class="a2-side">
+    <div class="a2-card">
+      <div class="a2-mobilebrand">{{ logo(40) }}<b>{{ station_name }}</b></div>
+      {% if tab in ('signin', 'signup') %}<nav class="a2-tabs" aria-label="Account">
+        <a href="{{ url_for('auth.login') }}" {% if tab == 'signin' %}aria-current="page"{% endif %}>Sign in</a>
+        <a href="{{ url_for('auth.signup') }}" {% if tab == 'signup' %}aria-current="page"{% endif %}>{{ 'Get FleetPump' if fleet_console else 'Create account' }}</a>
+      </nav>{% endif %}
+      {{ caller() }}
+    </div>
+    <p class="a2-secure"><svg viewBox="0 0 24 24"><path d="M6 10V8a6 6 0 1 1 12 0v2M5 10h14v11H5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      Secure sign-in · your data stays in your own database</p>
+  </section>
+</div>
+{%- endmacro %}
