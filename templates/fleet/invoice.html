@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}{{ inv.number }} — Invoice{% endblock %}
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "fleet/_paidstamp.html" import paidstamp %}{% block title %}{{ inv.number }} — Invoice{% endblock %}
 {% block content %}{% include "fleet/_ui.html" %}
 <style>
 .inv-paper{background:#fff;color:#141B34;border:1px solid var(--line);border-radius:14px;padding:34px 38px;max-width:860px;margin:0 auto 16px;box-shadow:var(--shadow);font-size:14px}
@@ -9,6 +9,9 @@
 .inv-t td{padding:8px;border-bottom:1px solid #EBEEF8;vertical-align:top}.inv-t .num{text-align:right;white-space:nowrap}
 .inv-sum{display:grid;grid-template-columns:1fr auto;gap:4px 24px;max-width:340px;margin:12px 0 0 auto}.inv-sum b{text-align:right}.inv-sum .big{font-size:1.15rem;border-top:2px solid #141B34;padding-top:6px}
 .inv-foot{display:grid;grid-template-columns:1.3fr 1fr;gap:20px;margin-top:22px;font-size:13px}.inv-sign{text-align:right;margin-top:40px}
+.inv-paper{position:relative}.paidstamp{position:absolute;left:70px;bottom:40px;width:200px;height:200px;transform:rotate(-4deg);opacity:.88;mix-blend-mode:multiply;pointer-events:none}
+.inv-sigimg{display:block;margin:6px 0 0 auto;max-width:190px;max-height:70px}
+@media (max-width:640px){.paidstamp{width:130px;height:130px;left:16px;bottom:24px}}
 .inv-stamp{display:inline-block;border:2px solid;border-radius:8px;padding:2px 12px;font-weight:700;letter-spacing:.1em;transform:rotate(-6deg)}
 @media (max-width:640px){.inv-paper{padding:18px}.inv-parties,.inv-foot{grid-template-columns:1fr}}
 @media print{body *{visibility:hidden}.inv-paper,.inv-paper *{visibility:visible}.inv-paper{position:absolute;left:0;top:0;width:100%;max-width:none;border:0;box-shadow:none;margin:0;padding:10mm}@page{size:A4;margin:8mm}}
@@ -26,7 +29,7 @@
 <div class="inv-paper">
 <div class="inv-top"><div><h2>{{ seller.name }}</h2><div>{{ seller.address }}</div><div>{% if seller.phone %}📞 {{ seller.phone }}{% endif %}{% if seller.email %} · {{ seller.email }}{% endif %}</div>{% if seller.gstin %}<div><b>GSTIN:</b> {{ seller.gstin }}{% if seller.state %} · {{ seller.state }}{% endif %}</div>{% endif %}</div>
 <div class="inv-title"><h1>{{ 'TAX INVOICE' if inv.gst_mode != 'none' else 'INVOICE' }}</h1><div><b>{{ inv.number }}</b></div><div>Date: {{ inv.inv_date.strftime('%d %b %Y') }}</div>{% if inv.due_date %}<div>Due: {{ inv.due_date.strftime('%d %b %Y') }}</div>{% endif %}
-{% if inv.status == 'paid' %}<div style="margin-top:8px"><span class="inv-stamp" style="color:#0E9F6E">PAID</span></div>{% elif inv.status == 'cancelled' %}<div style="margin-top:8px"><span class="inv-stamp" style="color:#E0384F">CANCELLED</span></div>{% endif %}</div></div>
+{% if inv.status == 'paid' %}{{ paidstamp(paid_on) }}{% elif inv.status == 'cancelled' %}<div style="margin-top:8px"><span class="inv-stamp" style="color:#E0384F">CANCELLED</span></div>{% endif %}</div></div>
 <div class="inv-parties"><div><small>Bill to</small><div><b>{{ inv.bill_name }}</b></div><div>{{ inv.bill_address }}</div>{% if inv.bill_phone %}<div>📞 {{ inv.bill_phone }}</div>{% endif %}{% if inv.bill_gstin %}<div><b>GSTIN:</b> {{ inv.bill_gstin }}</div>{% endif %}</div>
 <div><small>For</small><div>{% for p in pumps %}{{ p.name }}{{ ', ' if not loop.last }}{% endfor %}</div></div></div>
 <div style="overflow-x:auto"><table class="inv-t"><thead><tr><th>#</th><th>Description</th><th>HSN/SAC</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Discount</th><th class="num">Amount</th></tr></thead><tbody>
@@ -42,7 +45,7 @@
 <p style="margin:10px 0 0"><b>In words:</b> {{ in_words }}</p>
 <div class="inv-foot"><div>{% if inv.notes %}<p><b>Note:</b> {{ inv.notes }}</p>{% endif %}{% if seller.upi %}<p><b>UPI:</b> {{ seller.upi }}</p>{% endif %}{% if seller.bank %}<p><b>Bank:</b> {{ seller.bank }}</p>{% endif %}{% if seller.terms %}<p class="muted">{{ seller.terms }}</p>{% endif %}
 {% if inv.gst_mode == 'none' %}<p class="muted">GST not charged on this invoice.</p>{% endif %}</div>
-<div class="inv-sign">For <b>{{ seller.name }}</b><br><br><br>Authorised signatory</div></div>
+<div class="inv-sign">For <b>{{ seller.name }}</b><br>{% if sig %}<img src="{{ sig }}" alt="Signature" class="inv-sigimg">{% else %}<br><br>{% endif %}<br>Authorised signatory</div></div>
 </div>
 
 {% if inv.status != 'cancelled' %}

@@ -1,0 +1,16 @@
+{# Red "PAID — THANK YOU" rubber stamp, drawn here (no outside image). #}
+{% macro paidstamp(when='') -%}
+<svg class="paidstamp" viewBox="0 0 220 220" role="img" aria-label="Paid">
+  <defs><path id="tyT" d="M 42 110 A 68 68 0 0 1 178 110"/><path id="tyB" d="M 36 110 A 74 74 0 0 0 184 110"/></defs>
+  <g fill="#E3061B">
+    <polygon points="210.0,110.0 200.7,117.9 208.5,127.4 197.9,133.6 204.0,144.2 192.5,148.5 196.6,160.0 184.5,162.2 186.6,174.3 174.3,174.3 174.3,186.6 162.2,184.5 160.0,196.6 148.5,192.5 144.2,204.0 133.6,197.9 127.4,208.5 117.9,200.7 110.0,210.0 102.1,200.7 92.6,208.5 86.4,197.9 75.8,204.0 71.5,192.5 60.0,196.6 57.8,184.5 45.7,186.6 45.7,174.3 33.4,174.3 35.5,162.2 23.4,160.0 27.5,148.5 16.0,144.2 22.1,133.6 11.5,127.4 19.3,117.9 10.0,110.0 19.3,102.1 11.5,92.6 22.1,86.4 16.0,75.8 27.5,71.5 23.4,60.0 35.5,57.8 33.4,45.7 45.7,45.7 45.7,33.4 57.8,35.5 60.0,23.4 71.5,27.5 75.8,16.0 86.4,22.1 92.6,11.5 102.1,19.3 110.0,10.0 117.9,19.3 127.4,11.5 133.6,22.1 144.2,16.0 148.5,27.5 160.0,23.4 162.2,35.5 174.3,33.4 174.3,45.7 186.6,45.7 184.5,57.8 196.6,60.0 192.5,71.5 204.0,75.8 197.9,86.4 208.5,92.6 200.7,102.1"/>
+    <circle cx="110" cy="110" r="84" fill="#fff"/><circle cx="110" cy="110" r="80" fill="none" stroke="#E3061B" stroke-width="4"/>
+    <circle cx="110" cy="110" r="57" fill="none" stroke="#E3061B" stroke-width="3" stroke-dasharray="250 108" transform="rotate(-20 110 110)"/>
+    <text font-family="Arial Black,Arial,Helvetica,sans-serif" font-weight="900" font-size="17" letter-spacing="1"><textPath href="#tyT" startOffset="50%" text-anchor="middle">THANK YOU</textPath></text>
+    <text font-family="Arial Black,Arial,Helvetica,sans-serif" font-weight="900" font-size="17" letter-spacing="1"><textPath href="#tyB" startOffset="50%" text-anchor="middle">THANK YOU</textPath></text>
+    <text x="110" y="126" text-anchor="middle" font-family="Arial Black,Arial,Helvetica,sans-serif" font-weight="900" font-size="54" transform="rotate(-14 110 110)">PAID</text>
+    {% if when %}<text x="110" y="150" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="700" font-size="11" transform="rotate(-14 110 110)">{{ when }}</text>{% endif %}
+    {% for x, y in [(34,110),(186,110),(110,34),(110,186)] %}<circle cx="{{ x }}" cy="{{ y }}" r="3.2"/>{% endfor %}
+  </g>
+</svg>
+{%- endmacro %}

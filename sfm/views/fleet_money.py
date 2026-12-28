@@ -200,6 +200,73 @@ def billing_whatsapp():
     return redirect(f"https://wa.me/{to}?text={quote(text, safe='')}")
 
 
+# ------------------------------------------------------------------ owner's signature (printed on every invoice)
+def signature(cur):
+    v = fb._get(cur, "fleet_signature", "") or ""
+    return v if isinstance(v, str) and v.startswith("data:image/png;base64,") else ""
+
+
+def clean_signature(raw):
+    """Any picture of a signature → transparent PNG, ink only, trimmed, max 640×220."""
+    from PIL import Image, ImageOps
+    img = Image.open(io.BytesIO(raw))
+    img = ImageOps.exif_transpose(img).convert("RGBA")
+    if img.width * img.height > 25_000_000:
+        raise UserError("That picture is too big.")
+    gray = ImageOps.grayscale(img.convert("RGB"))
+    alpha = img.getchannel("A")
+    # ink = dark pixels; paper (light) becomes transparent
+    ink = gray.point(lambda v: 255 if v < 150 else (0 if v > 200 else int((200 - v) * 255 / 50)))
+    from PIL import ImageChops
+    mask = ImageChops.multiply(ink, alpha)
+    box = mask.getbbox()
+    if not box:
+        raise UserError("No signature found in that picture — sign with a dark pen on white paper, or draw it here.")
+    mask = mask.crop(box)
+    out = Image.new("RGBA", mask.size, (12, 28, 77, 0))
+    out.putalpha(mask)
+    out.thumbnail((640, 220))
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    import base64
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+@bp.route("/fleet/signature", methods=["POST"])
+@login_required("owner")
+def save_signature():
+    _master_only()
+    _owner_only()
+    import base64
+    with db.tx() as cur:
+        claim_form_token(cur)
+        if request.form.get("act") == "remove":
+            fb._put(cur, "fleet_signature", "")
+            audit(cur, "update", "fleet_pricing", 0, "Fleet: invoice signature removed")
+            flash("Signature removed from invoices.", "success")
+            return redirect(url_for("fleet.invoices") + "#sign")
+        up = request.files.get("sig_file")
+        if up and up.filename:
+            raw = up.read(8_000_001)
+            if len(raw) > 8_000_000:
+                raise UserError("Picture is over 8 MB.")
+        else:
+            d = request.form.get("sig_data") or ""
+            if not d.startswith("data:image/png;base64,"):
+                raise UserError("Sign in the box first (or upload a photo of your signature).")
+            raw = base64.b64decode(d.split(",", 1)[1][:3_000_000])
+        try:
+            png = clean_signature(raw)
+        except UserError:
+            raise
+        except Exception:
+            raise UserError("Could not read that picture. Use a PNG or JPG photo.")
+        fb._put(cur, "fleet_signature", png)
+        audit(cur, "update", "fleet_pricing", 0, "Fleet: invoice signature saved")
+    flash("Signature saved — it is now on every invoice and PDF.", "success")
+    return redirect(url_for("fleet.invoices") + "#sign")
+
+
 # ------------------------------------------------------------------ invoice PDF + share link
 def _inv_ctx(cur, inv):
     seller = _seller(cur)
@@ -208,7 +275,55 @@ def _inv_ctx(cur, inv):
     return seller, [r["name"] for r in cur.fetchall()]
 
 
-def invoice_pdf(inv, seller, pump_names):
+def _draw_paid(c, cx, cy, size, when=""):
+    """Red PAID — THANK YOU rubber stamp, drawn as vectors (no outside image)."""
+    import math
+    from reportlab.lib import colors
+    red = colors.HexColor("#E3061B")
+    c.saveState()
+    c.translate(cx, cy)
+    c.rotate(14)
+    try:
+        c.setFillAlpha(0.88); c.setStrokeAlpha(0.88)
+    except Exception:
+        pass
+    R = size / 2
+    p = c.beginPath()
+    for i in range(72):
+        a = i * math.pi / 36
+        r = R if i % 2 == 0 else R * 0.91
+        (p.moveTo if i == 0 else p.lineTo)(r * math.cos(a), r * math.sin(a))
+    p.close()
+    c.setFillColor(red); c.drawPath(p, stroke=0, fill=1)
+    c.setFillColor(colors.white); c.circle(0, 0, R * 0.84, stroke=0, fill=1)
+    c.setStrokeColor(red); c.setLineWidth(R * 0.04); c.circle(0, 0, R * 0.80, stroke=1, fill=0)
+    c.setLineWidth(R * 0.03); c.arc(-R * .57, -R * .57, R * .57, R * .57, 200, 250)
+    c.setFillColor(red)
+    fs = R * 0.17
+    c.setFont("Helvetica-Bold", fs)
+    for top in (True, False):                                  # THANK YOU around the ring
+        word = "THANK YOU"
+        span = 95.0
+        rr = R * (0.66 if top else 0.70)
+        for k, ch in enumerate(word):
+            ang = (90 + span / 2 - k * span / (len(word) - 1)) if top else (270 - span / 2 + k * span / (len(word) - 1))
+            a = math.radians(ang)
+            c.saveState()
+            c.translate(rr * math.cos(a), rr * math.sin(a))
+            c.rotate(ang - 90 if top else ang + 90)
+            c.drawCentredString(0, -fs * (0.35 if top else 0.35), ch)
+            c.restoreState()
+    for x, y in ((-R * .66, 0), (R * .66, 0)):
+        c.circle(x, y, R * 0.03, stroke=0, fill=1)
+    c.setFont("Helvetica-Bold", R * 0.50)
+    c.drawCentredString(0, -R * 0.16, "PAID")
+    if when:
+        c.setFont("Helvetica-Bold", R * 0.10)
+        c.drawCentredString(0, -R * 0.38, when)
+    c.restoreState()
+
+
+def invoice_pdf(inv, seller, pump_names, sign=""):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
@@ -231,7 +346,7 @@ def invoice_pdf(inv, seller, pump_names):
     if inv.get("due_date"):
         right.append(Paragraph(f"Due: {inv['due_date']:%d %b %Y}", st(align=2)))
     if inv["status"] in ("paid", "cancelled"):
-        right.append(Paragraph(inv["status"].upper(), st(12, True, colors.HexColor("#0E9F6E" if inv["status"] == "paid" else "#E0384F"), 2)))
+        right.append(Paragraph(inv["status"].upper(), st(12, True, colors.HexColor("#E3061B"), 2)))
     head = Table([[left, right]], colWidths=[110 * mm, 72 * mm])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, 0), 1.5, navy),
                               ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
@@ -279,17 +394,46 @@ def invoice_pdf(inv, seller, pump_names):
         story += [Spacer(1, 6), Paragraph(f"<b>Note:</b> {inv['notes']}", st())]
     if seller.get("terms"):
         story += [Spacer(1, 6), Paragraph(seller["terms"].replace("\n", "<br/>"), st(8, color=colors.HexColor("#6B7394")))]
-    story += [Spacer(1, 22), Paragraph(f"For {seller.get('name', 'BR LABS')}<br/><br/>Authorised signatory", st(9, align=2))]
+    story += [Spacer(1, 14), Paragraph(f"For {seller.get('name', 'BR LABS')}", st(9, align=2))]
+    if sign:
+        import base64
+        from reportlab.platypus import Image as RLImage
+        from PIL import Image as PILImage
+        raw = base64.b64decode(sign.split(",", 1)[1])
+        w, h = PILImage.open(io.BytesIO(raw)).size
+        sw = min(48 * mm, 18 * mm * w / max(h, 1))
+        story.append(RLImage(io.BytesIO(raw), width=sw, height=sw * h / max(w, 1), hAlign="RIGHT"))
+    else:
+        story.append(Spacer(1, 18))
+    story.append(Paragraph("Authorised signatory", st(9, align=2)))
     if not gst:
         story += [Spacer(1, 10), Paragraph("GST not charged on this invoice.", st(8, color=colors.HexColor("#6B7394")))]
-    doc.build(story)
+    paid = inv["status"] == "paid"
+    last = (inv.get("payments") or [{}])[-1].get("date", "") if paid else ""
+    try:
+        when = date.fromisoformat(last).strftime("%d %b %Y") if last else ""
+    except ValueError:
+        when = ""
+
+    from reportlab.pdfgen.canvas import Canvas
+
+    class StampCanvas(Canvas):                     # stamp goes ON TOP of page 1, like a real rubber stamp
+        def showPage(self):
+            if paid and self.getPageNumber() == 1:
+                _draw_paid(self, 62 * mm, A4[1] - 158 * mm, 56 * mm, when)
+            super().showPage()
+    doc.build(story, canvasmaker=StampCanvas)
     return buf.getvalue()
 
 
 def _send_pdf(cur, inv):
     seller, names = _inv_ctx(cur, inv)
-    pdf = invoice_pdf(inv, seller, names)
-    fn = f"Invoice {inv['number'].replace('/', '-')}.pdf"
+    pdf = invoice_pdf(inv, seller, names, signature(cur))
+    if inv["status"] == "paid":
+        fn_ = "PAID "
+    else:
+        fn_ = ""
+    fn = f"{fn_}Invoice {inv['number'].replace('/', '-')}.pdf"
     return send_file(io.BytesIO(pdf), mimetype="application/pdf", download_name=fn,
                      as_attachment=request.args.get("dl") == "1")
 

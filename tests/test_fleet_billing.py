@@ -148,6 +148,26 @@ check("1 Outlet" not in sql("SELECT lines::text FROM pump.fleet_invoices ORDER B
 check("FleetPump Software Advanced — Loyalty Renewal — Yearly (12 months)" in sql("SELECT lines::text FROM pump.fleet_invoices WHERE id=%s", (inv2[0],))[0][0],
       "invoice line: product — Loyalty Renewal — Yearly")
 
+print("signature + PAID stamp")
+import base64, io as _io
+from PIL import Image, ImageDraw
+im = Image.new("RGB", (500, 200), "white"); ImageDraw.Draw(im).line([(40, 150), (150, 60), (260, 140), (420, 50)], fill="black", width=8)
+b = _io.BytesIO(); im.save(b, "PNG")
+r = boss.post("/fleet/signature", {"sig_data": "data:image/png;base64," + base64.b64encode(b.getvalue()).decode()})
+check("Signature saved" in T(r), "signature saved from the pad")
+sig = json.loads(sql("SELECT value FROM pump.settings WHERE key='fleet_signature'")[0][0]) if sql("SELECT value FROM pump.settings WHERE key='fleet_signature'")[0][0].startswith('"') else sql("SELECT value FROM pump.settings WHERE key='fleet_signature'")[0][0]
+check(sig.startswith("data:image/png;base64,"), "stored as a clean PNG")
+r = boss.get(f"/fleet/invoices/{inv2[0]}")
+check('class="inv-sigimg"' in T(r) and '<svg class="paidstamp"' not in T(r), "signature on the invoice, no PAID stamp while unpaid")
+boss.post(f"/fleet/invoices/{inv2[0]}", {"act": "pay", "amount": "15000", "pay_date": today.isoformat(), "mode": "UPI"})
+r = boss.get(f"/fleet/invoices/{inv2[0]}")
+check('<svg class="paidstamp"' in T(r), "PAID stamp after full payment")
+r = boss.get(f"/fleet/invoices/{inv2[0]}/pdf?dl=1")
+check(r.data[:4] == b"%PDF" and "PAID Invoice" in r.headers.get("Content-Disposition", ""), "paid PDF named PAID Invoice …")
+open("/tmp/paid_test.pdf", "wb").write(r.data)
+r = boss.post("/fleet/signature", {"sig_data": "data:image/png;base64," + base64.b64encode(_io.BytesIO(b"x").getvalue()).decode()})
+check("Could not read" in T(r), "bad picture refused")
+
 print("free pump licence + alerts")
 from sfm import fleet  # noqa
 with app.app_context():

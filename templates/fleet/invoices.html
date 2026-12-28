@@ -16,6 +16,37 @@
 <td class="num">₹{{ '{:,.2f}'.format(i.total) }}</td><td class="num">₹{{ '{:,.2f}'.format(i.paid) }}</td>
 <td><span class="fu-tag {{ 'go' if i.status == 'paid' else 'warn' if i.status == 'part' else 'stop' if i.status == 'unpaid' else '' }}">{{ i.status }}</span></td></tr>{% endfor %}
 </tbody></table></div>{% else %}<p class="hint">No invoices yet. Press “New invoice”.</p>{% endif %}</div></section>
+<section class="section" id="sign"><header><h2>✍ My signature</h2><small class="muted">printed on every invoice and PDF, above “Authorised signatory”</small></header>
+<div class="body sigwrap">
+  <div>{% if sig %}<p class="hint" style="margin:0 0 6px">Now on invoices:</p><div class="sigcur"><img src="{{ sig }}" alt="Your signature"></div>
+    <form method="post" action="{{ url_for('fleet.save_signature') }}" style="margin-top:8px">{{ hidden() }}<button class="btn small secondary" name="act" value="remove" data-confirm="Remove your signature from invoices?">Remove</button></form>
+    {% else %}<p class="hint" style="margin:0">No signature yet — invoices show a blank line.</p>{% endif %}</div>
+  {% if user.role == 'owner' %}<form method="post" action="{{ url_for('fleet.save_signature') }}" enctype="multipart/form-data" id="sigform">{{ hidden() }}
+    <p class="hint" style="margin:0 0 6px"><b>Sign below</b> with your finger or mouse:</p>
+    <canvas id="sigpad" width="640" height="220"></canvas><input type="hidden" name="sig_data" id="sigdata">
+    <div class="btnrow" style="margin-top:8px"><button type="button" class="btn small secondary" id="sigclear">Clear</button><button class="btn small" id="sigsave">Save signature</button>
+      <label class="btn small secondary" style="cursor:pointer">or upload a photo<input type="file" name="sig_file" accept="image/png,image/jpeg" hidden onchange="this.form.submit()"></label></div>
+  </form>{% endif %}
+</div></section>
+<style>
+.sigwrap{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:20px;align-items:start}
+.sigcur{border:1px solid var(--line);border-radius:12px;padding:10px;background:#fff;display:grid;place-items:center;min-height:90px}.sigcur img{max-width:100%;max-height:90px}
+#sigpad{width:100%;max-width:640px;aspect-ratio:64/22;height:auto;border:2px dashed #9AB4F5;border-radius:12px;background:#fff linear-gradient(transparent calc(100% - 46px),#C9D6F5 calc(100% - 46px),#C9D6F5 calc(100% - 45px),transparent calc(100% - 45px));touch-action:none;cursor:crosshair;display:block}
+@media (max-width:760px){.sigwrap{grid-template-columns:1fr}}
+</style>
+<script>
+(function(){var c=document.getElementById("sigpad");if(!c)return;var x=c.getContext("2d"),down=false,ink=false,last=null;
+ x.lineCap="round";x.lineJoin="round";x.strokeStyle="#0C1C4D";
+ function pt(e){var r=c.getBoundingClientRect();return{x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height,p:e.pressure||.5}}
+ c.addEventListener("pointerdown",function(e){down=true;last=pt(e);c.setPointerCapture(e.pointerId);e.preventDefault()});
+ c.addEventListener("pointermove",function(e){if(!down)return;var p=pt(e);x.lineWidth=2.2+3*(e.pointerType==="pen"?p.p:.5);x.beginPath();x.moveTo(last.x,last.y);x.lineTo(p.x,p.y);x.stroke();last=p;ink=true});
+ ["pointerup","pointercancel","pointerleave"].forEach(function(t){c.addEventListener(t,function(){down=false})});
+ document.getElementById("sigclear").onclick=function(){x.clearRect(0,0,c.width,c.height);ink=false};
+ document.getElementById("sigform").addEventListener("submit",function(e){var f=this.querySelector("[name=sig_file]");if(f&&f.files.length)return;
+   if(!ink){e.preventDefault();alert("Sign in the box first.");return}document.getElementById("sigdata").value=c.toDataURL("image/png")});
+})();
+</script>
+
 <section class="section"><details {{ 'open' if not seller.address }}><summary class="body" style="cursor:pointer"><b>🏷 Your billing details</b> <small class="muted">(printed on every invoice)</small></summary>
 <form method="post" class="body">{{ hidden() }}<div class="fields">
 {% for k, label in [('name','Business name'),('address','Address'),('phone','Phone'),('email','Email'),('gstin','GSTIN (if registered)'),('state','State (for GST: e.g. Odisha, 21)'),('upi','UPI ID'),('bank','Bank details (A/c, IFSC)'),('terms','Terms / note on invoice')] %}

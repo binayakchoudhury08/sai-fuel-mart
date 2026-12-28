@@ -373,7 +373,10 @@ def invoices():
         rows = cur.fetchall()
         seller = _seller(cur)
     live = [r for r in rows if r["status"] != "cancelled"]
-    return render_template("fleet/invoices.html", rows=rows, seller=seller,
+    from .fleet_money import signature as _sig
+    with db.tx() as cur:
+        sig = _sig(cur)
+    return render_template("fleet/invoices.html", rows=rows, seller=seller, sig=sig,
                            billed=sum(float(r["total"]) for r in live), got=sum(float(r["paid"]) for r in live),
                            due=sum(float(r["total"] - r["paid"]) for r in live))
 
@@ -505,7 +508,16 @@ def invoice(iid):
     inv = dict(inv)
     for k in ("subtotal", "discount", "taxable", "gst_amount", "total", "paid", "gst_rate"):
         inv[k] = float(inv[k] or 0)
-    return render_template("fleet/invoice.html", inv=inv, seller=seller, pumps=pumps, codes=codes, renewals=ren,
+    from .fleet_money import signature as _sig
+    with db.tx() as cur:
+        sig = _sig(cur)
+    paid_on = ""
+    if inv["status"] == "paid" and inv.get("payments"):
+        try:
+            paid_on = date.fromisoformat(inv["payments"][-1].get("date", "")).strftime("%d %b %Y")
+        except ValueError:
+            pass
+    return render_template("fleet/invoice.html", inv=inv, seller=seller, pumps=pumps, codes=codes, renewals=ren, sig=sig, paid_on=paid_on,
                            in_words=words(float(inv["total"])), half=half, master_url=request.host_url.rstrip("/"),
                            due=round(float(inv["total"]) - float(inv["paid"]), 2))
 

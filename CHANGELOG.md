@@ -1,3 +1,10 @@
+## 4.5.2 — Your signature and a PAID stamp on invoices
+
+- Invoices → My signature: sign with finger/mouse (or upload a photo of your signature on paper — the paper is removed).
+  It prints above "Authorised signatory" on every invoice and PDF. Only the owner can change it.
+- When an invoice is fully paid (after "Save payment"), the invoice and its PDF carry a red "PAID — THANK YOU" stamp
+  with the payment date; the PDF downloads as "PAID Invoice …". Drawn by the app (no outside picture).
+
 ## 4.5.1 — Invoice lines fill from Pricing
 
 - New invoice: pick the pump → its plan, period (monthly / quarterly / yearly), first-year or loyalty stage and price
