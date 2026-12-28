@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}New invoice — FleetPump{% endblock %}
 {% block content %}{% include "fleet/_ui.html" %}
 <style>.il td{padding:4px}.il input,.il select{width:100%}.il .n{width:90px}.tot{display:grid;grid-template-columns:1fr auto;gap:4px 18px;max-width:360px;margin-left:auto;font-size:15px}.tot b{text-align:right}.tot .big{font-size:1.3rem}</style>
-<div class="fu-head"><div class="grow"><h1>New invoice</h1><p>Prices and discounts are yours to write. Details fill in from the owner / pump — change anything.</p></div>
+<div class="fu-head"><div class="grow"><h1>New invoice</h1><p>Pick the pump — its plan, period and price come from Pricing. Add a discount only if you give one. You can still change anything.</p></div>
 <a class="btn small secondary" href="{{ url_for('fleet.invoices') }}">← Invoices</a></div>
 <form method="post" id="invf">{{ hidden() }}
 <section class="section"><header><h2>1 · Bill to</h2></header><div class="body"><div class="fields">
@@ -17,31 +17,51 @@
 </div></div></section>
 
 <section class="section"><header><h2>2 · Items</h2><div class="btnrow"><button type="button" class="btn small secondary" id="addpumps">+ A line for each pump of this owner</button><button type="button" class="btn small secondary" id="addline">+ Empty line</button></div></header><div class="body">
-<div class="tablewrap"><table class="il"><thead><tr><th>Description</th><th>Pump</th><th>HSN/SAC</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Discount ₹</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table></div>
+<div class="tablewrap"><table class="il"><thead><tr><th>Pump</th><th>Plan &amp; period</th><th>Description</th><th>HSN/SAC</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Discount ₹</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table></div>
 </div></section>
 
 <section class="section"><header><h2>3 · GST & total</h2></header><div class="body">
 <div class="fields">
 <div><label>GST</label><select name="gst_mode" id="gstmode"><option value="none">Without GST</option><option value="cgst_sgst">With GST — CGST + SGST (same state)</option><option value="igst">With GST — IGST (other state)</option></select></div>
 <div><label>GST rate %</label><input name="gst_rate" id="gstrate" value="18" inputmode="decimal"></div>
-<div><label>Licence months on paying</label><input name="renew_months" type="number" min="0" value="12"><small class="hint">used by “Renew” on the invoice</small></div>
+<div><label>Licence months on paying</label><input name="renew_months" id="renew" type="number" min="0" value="12"><small class="hint">used by “Renew” on the invoice</small></div>
 <div><label>Note on invoice</label><input name="notes" placeholder="e.g. Licence 1 Apr 2027 – 31 Mar 2028"></div>
 </div>
 <div class="tot" id="tot"></div>
 <p class="btnrow" style="margin-top:14px;justify-content:flex-end"><button class="btn">Make invoice</button></p>
 </div></section></form>
-<template id="rowt"><tr><td><input name="l_desc" required placeholder="e.g. FleetPump software licence – 12 months"></td>
+<template id="rowt"><tr>
 <td><select name="l_pump"><option value="">—</option>{% for p in pumps %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></td>
+<td><select name="l_price" class="lprice"><option value="">Custom (type it)</option>{% for o in price_opts %}<option value="{{ o.key }}">{{ o.label }}</option>{% endfor %}</select><small class="lhint"></small></td>
+<td><input name="l_desc" required placeholder="FleetPump Software Advanced — Yearly (12 months)"></td>
 <td><input name="l_hsn" class="n" value="998314"></td><td><input name="l_qty" class="n" value="1" inputmode="decimal"></td>
 <td><input name="l_rate" class="n" inputmode="decimal" placeholder="0"></td><td><input name="l_disc" class="n" value="0" inputmode="decimal"></td>
 <td class="num" data-amt>0.00</td><td><button type="button" class="btn small secondary" data-del aria-label="Remove line">✕</button></td></tr></template>
+<style>.il [name=l_pump]{min-width:150px}.lprice{min-width:200px;max-width:230px}.il [name=l_desc]{min-width:330px}.il .n{max-width:110px}.lhint{display:block;font-size:.76rem;color:var(--muted);margin-top:3px}.lhint.free{color:var(--stop);font-weight:600}</style>
 <script>
 (function(){
   var D = {{ data|tojson }}, lines = document.getElementById("lines"), t = document.getElementById("rowt");
   function $(id){return document.getElementById(id)}
   function num(v){v=parseFloat(String(v||"").replace(/[,₹\s]/g,""));return isNaN(v)?0:v}
   function inr(v){return v.toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2})}
-  function add(desc,pid,rate){var r=t.content.firstElementChild.cloneNode(true);if(desc)r.querySelector("[name=l_desc]").value=desc;if(pid)r.querySelector("[name=l_pump]").value=pid;if(rate)r.querySelector("[name=l_rate]").value=rate;lines.appendChild(r);calc();return r}
+  function gstOn(){return $("gstmode").value!=="none"}
+  function base2rate(b){ var r=num($("gstrate").value); return (D.gst_incl && gstOn() && r) ? Math.round(b/(1+r/100)*100)/100 : b; }
+  function priced(row){ // fill description + rate from Pricing for the chosen plan & period
+    var key=row.querySelector("[name=l_price]").value, o=D.prices[key], pid=row.querySelector("[name=l_pump]").value, b=D.bill[pid], hint=row.querySelector(".lhint");
+    hint.textContent=""; hint.className="lhint";
+    if(b && b.free){ hint.textContent="Free pump — not charged"; hint.className="lhint free"; }
+    if(!o){ row.dataset.base=""; return; }
+    var per = (b && b.cycle===o.cycle && b.phase===o.phase) ? " ("+b.from+" – "+b.to+")" : "";
+    row.querySelector("[name=l_desc]").value=o.desc+per; row.dataset.base=o.price;
+    row.querySelector("[name=l_rate]").value=base2rate(o.price); row.querySelector("[name=l_hsn]").value=D.sac;
+    $("renew").value=o.months; if(!hint.textContent) hint.textContent=(o.phase==="first"?"First 12 months":"Loyalty renewal")+" · licence +"+o.months+" month(s)";
+    calc();
+  }
+  function pumpPicked(row){ var b=D.bill[row.querySelector("[name=l_pump]").value], sel=row.querySelector("[name=l_price]");
+    if(b && b.key && D.prices[b.key]){ sel.value=b.key; priced(row); }
+    else if(b && b.special){ sel.value=""; row.dataset.base=b.special; row.querySelector("[name=l_desc]").value=b.special_desc+" ("+b.from+" – "+b.to+")"; row.querySelector("[name=l_rate]").value=base2rate(b.special); $("renew").value=b.months; calc(); }
+    else priced(row); }
+  function add(desc,pid,rate){var r=t.content.firstElementChild.cloneNode(true);if(desc)r.querySelector("[name=l_desc]").value=desc;if(pid)r.querySelector("[name=l_pump]").value=pid;if(rate)r.querySelector("[name=l_rate]").value=rate;lines.appendChild(r);if(pid&&!rate)pumpPicked(r);calc();return r}
   function fill(){
     var to=$("billto").value, o=D.owners[$("owner").value], p=D.pumps[$("billpump").value], src = to==="pump" ? p : o;
     $("pumpbox").style.display = to==="pump" ? "" : "none";
@@ -55,15 +75,18 @@
     if(m!=="none"){ h+="<span>Taxable value</span><b>₹"+inr(tx)+"</b>"; if(m==="cgst_sgst"){h+="<span>CGST "+(rate/2)+"%</span><b>₹"+inr(g/2)+"</b><span>SGST "+(rate/2)+"%</span><b>₹"+inr(g/2)+"</b>"} else h+="<span>IGST "+rate+"%</span><b>₹"+inr(g)+"</b>"; }
     h+="<span class='big'>Total</span><b class='big'>₹"+inr(tx+g)+"</b>"; $("tot").innerHTML=h; $("gstrate").disabled = m==="none";
   }
+  lines.addEventListener("change", function(e){ var row=e.target.closest("tr"); if(!row) return;
+    if(e.target.name==="l_pump") pumpPicked(row); else if(e.target.name==="l_price") priced(row); });
   lines.addEventListener("input", calc); lines.addEventListener("click", function(e){ if(e.target.dataset.del!==undefined){ e.target.closest("tr").remove(); calc(); } });
   ["owner","billto","billpump"].forEach(function(id){ $(id).addEventListener("change", fill) });
-  $("gstmode").onchange=calc; $("gstrate").oninput=calc;
+  function rebase(){ lines.querySelectorAll("tr").forEach(function(r){ if(r.dataset.base) r.querySelector("[name=l_rate]").value=base2rate(num(r.dataset.base)); }); calc(); }
+  $("gstmode").onchange=rebase; $("gstrate").oninput=rebase;
   $("addline").onclick=function(){add()};
-  $("addpumps").onclick=function(){ var oid=$("owner").value, n=0; for(var k in D.pumps){ var p=D.pumps[k]; if(oid ? String(p.owner_id)===oid : String(k)===$("billpump").value){ add("FleetPump software licence – "+p.name+" – 12 months", k); n++; } } if(!n) alert("Choose an owner (or a pump) first."); };
+  $("addpumps").onclick=function(){ var oid=$("owner").value, n=0; for(var k in D.pumps){ var p=D.pumps[k]; if(oid ? String(p.owner_id)===oid : String(k)===$("billpump").value){ add("", k); n++; } } if(!n) alert("Choose an owner (or a pump) first."); };
   // start
   {% if pre_pump %}$("billto").value="pump";{% endif %}
   fill();
-  var oid=$("owner").value, first=true; for(var k in D.pumps){ var p=D.pumps[k]; if((oid && String(p.owner_id)===oid) || ({{ pre_pump or 0 }}==k)){ add("FleetPump software licence – "+p.name+" – 12 months", k); first=false; } }
+  var oid=$("owner").value, first=true; for(var k in D.pumps){ var p=D.pumps[k]; if((oid && String(p.owner_id)===oid) || ({{ pre_pump or 0 }}==k)){ add("", k); first=false; } }
   if(first) add();
 })();
 </script>

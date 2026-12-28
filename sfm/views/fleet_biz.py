@@ -422,12 +422,23 @@ def invoice_new():
         cur.execute("SELECT id, name, place, address, phone, gstin, owner_name, owner_phone, owner_id, valid_until, licence_key FROM fleet_pumps ORDER BY name")
         pumps = cur.fetchall()
         seller = _seller(cur)
-    data = {"owners": {o["id"]: {"name": o["name"], "address": o["address"] or o["area"], "phone": o["phone"],
+    from .. import fleet_billing as _fb
+    with db.tx() as cur:
+        _pr = _fb.pricing(cur)
+        cur.execute("SELECT * FROM fleet_pumps")
+        _rows = {p["id"]: _fb.row(_pr, dict(p)) for p in cur.fetchall()}
+    price_opts = _fb.price_options(_pr)
+    bill = {pid: {"key": (f"{r['plan']['id']}|{r['phase']}|{r['cycle']}" if r["plan"] else ""), "free": r["state"] == "free",
+                  "special": float(r["p"].get("bill_price") or 0), "cycle": r["cycle"], "phase": r["phase"], "months": r["months"],
+                  "from": r["period_from"].strftime("%d %b %Y"), "to": r["period_to"].strftime("%d %b %Y"),
+                  "special_desc": _fb.line_desc(_pr, r["cycle"], r["phase"])} for pid, r in _rows.items()}
+    data = {"prices": {o["key"]: o for o in price_opts}, "bill": bill, "gst_incl": bool(_pr.get("prices_include_gst")),
+            "sac": _pr.get("sac") or "998314", "owners": {o["id"]: {"name": o["name"], "address": o["address"] or o["area"], "phone": o["phone"],
                                  "gstin": o["gstin"], "kind": o["kind"]} for o in owners_},
             "pumps": {p["id"]: {"name": p["name"], "address": p["address"] or p["place"], "phone": p["phone"] or p["owner_phone"],
                                 "gstin": p["gstin"], "owner_id": p["owner_id"], "owner": p["owner_name"],
                                 "until": p["valid_until"].isoformat() if p["valid_until"] else ""} for p in pumps}}
-    return render_template("fleet/invoice_form.html", owners=owners_, pumps=pumps, data=data, seller=seller,
+    return render_template("fleet/invoice_form.html", owners=owners_, pumps=pumps, data=data, seller=seller, price_opts=price_opts,
                            pre_owner=request.args.get("owner", type=int), pre_pump=request.args.get("pump", type=int),
                            today=date.today())
 

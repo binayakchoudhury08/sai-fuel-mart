@@ -141,6 +141,13 @@ check(r.status_code == 200 and r.data[:4] == b"%PDF", "customer opens the PDF li
 check(anon.get("/inv/" + "x" * 24 + ".pdf").status_code == 404, "wrong link → 404")
 check(anon.get("/fleet/billing").status_code in (302, 401, 403), "billing needs login")
 
+r = boss.get(f"/fleet/invoices/new?pump={ids['Ram Fuels']}")
+t = T(r)
+check(r.status_code == 200 and "Loyalty" in t and "FleetPump Software Advanced" in t, "new invoice: plan & period choices from Pricing")
+check("1 Outlet" not in sql("SELECT lines::text FROM pump.fleet_invoices ORDER BY id DESC LIMIT 1")[0][0], "plan name never printed on the invoice")
+check("FleetPump Software Advanced — Loyalty Renewal — Yearly (12 months)" in sql("SELECT lines::text FROM pump.fleet_invoices WHERE id=%s", (inv2[0],))[0][0],
+      "invoice line: product — Loyalty Renewal — Yearly")
+
 print("free pump licence + alerts")
 from sfm import fleet  # noqa
 with app.app_context():

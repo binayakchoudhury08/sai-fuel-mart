@@ -1,3 +1,10 @@
+## 4.5.1 — Invoice lines fill from Pricing
+
+- New invoice: pick the pump → its plan, period (monthly / quarterly / yearly), first-year or loyalty stage and price
+  fill in from Pricing; licence months follow the period. "Plan & period" can be changed per line; discount stays yours.
+- Invoice lines read "FleetPump Software Advanced — Yearly (12 months)" or "… — Loyalty Renewal — Quarterly (3 months)",
+  with the licence dates. The plan name (1 Outlet / 2 Outlets) is never printed. Product name is editable in Pricing.
+
 ## 4.5.0 — FleetPump billing, pricing and renewal alerts
 
 - **Pricing** (FleetPump → Pricing, only the owner can change it): the BR LABS offer-letter price list is loaded —

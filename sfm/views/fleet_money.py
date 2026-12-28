@@ -63,7 +63,7 @@ def pricing():
             wa = fb.wa_number(f.get("admin_whatsapp"))
             if wa and len(wa) < 11:
                 raise UserError("WhatsApp number: write 10 digits, e.g. 7008246057.")
-            pr.update({"plans": plans, "gst_rate": _num(f.get("gst_rate"), "GST rate"),
+            pr.update({"plans": plans, "product": (f.get("product") or "").strip()[:80] or fb.DEFAULT["product"], "gst_rate": _num(f.get("gst_rate"), "GST rate"),
                        "prices_include_gst": f.get("prices_include_gst") == "1", "admin_whatsapp": wa,
                        "remind_days": days or [30, 15, 7, 3, 1, 0], "sac": (f.get("sac") or "").strip()[:10],
                        "offer_note": (f.get("offer_note") or "").strip()[:1500]})
@@ -150,12 +150,8 @@ def billing_invoice(pid):
         price = r["price"]
         if mode != "none" and pr.get("prices_include_gst") and rate:
             price = round(price / (1 + rate / 100), 2)            # line shows the taxable value; GST is added on top
-        plan_name = (r["plan"] or {}).get("name") or (p.get("plan") or "FleetPump")
         phase = "first-year price" if r["phase"] == "first" else "loyalty renewal (after 12 months)"
-        share = int((r["plan"] or {}).get("outlets") or 1)
-        plan_name += f" (1 of {share} outlets)" if share > 1 else ""
-        desc = (f"FleetPump {plan_name} — {r['cycle_label'].lower()} licence for {p['name']} "
-                f"({r['period_from']:%d %b %Y} to {r['period_to']:%d %b %Y}) — {phase}")
+        desc = fb.line_desc(pr, r["cycle"], r["phase"], (r["period_from"], r["period_to"]))
         lines = [{"desc": desc, "pump_id": pid, "qty": 1, "rate": price, "discount": f.get("discount") or 0,
                   "hsn": pr.get("sac") or ""}]
         setup = float((r["plan"] or {}).get("setup") or 0)

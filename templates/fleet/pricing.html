@@ -26,7 +26,9 @@
 </section>
 
 <div class="grid2">
-<section class="panel"><header><h2>GST</h2></header><div class="body">
+<section class="panel"><header><h2>Invoices &amp; GST</h2></header><div class="body">
+  <label>Product name on invoices</label><input name="product" value="{{ pr.product }}" placeholder="FleetPump Software Advanced">
+  <p class="hint" style="margin:4px 0 10px">Invoice lines read: “{{ pr.product }} — Yearly (12 months)” or “{{ pr.product }} — Loyalty Renewal — Quarterly (3 months)”. The plan name (1 Outlet / 2 Outlets) is never printed.</p>
   <label>GST rate (%)</label><input name="gst_rate" inputmode="decimal" value="{{ '%g' % pr.gst_rate }}">
   <label class="check" style="margin-top:10px"><input type="checkbox" name="prices_include_gst" value="1" {% if pr.prices_include_gst %}checked{% endif %}> My prices already include GST</label>
   <label style="margin-top:10px">SAC code on invoices</label><input name="sac" value="{{ pr.sac }}" placeholder="998314">

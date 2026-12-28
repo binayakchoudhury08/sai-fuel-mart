@@ -23,7 +23,7 @@ OFFER_PLANS = [
      "first": {"monthly": 6499, "quarterly": 18999, "yearly": 66299},
      "loyalty": {"monthly": 1999, "quarterly": 5499, "yearly": 20399}},
 ]
-DEFAULT = {"gst_rate": 18, "prices_include_gst": False, "admin_whatsapp": "917008246057",
+DEFAULT = {"product": "FleetPump Software Advanced", "gst_rate": 18, "prices_include_gst": False, "admin_whatsapp": "917008246057",
            "remind_days": [30, 15, 7, 3, 1, 0], "sac": "998314", "plans": OFFER_PLANS,
            "offer_note": "BR LABS offer letter: plans for 1 and 2 outlets; loyalty renewal after the first 12 months. "
                          "No hidden charges, no extra costs."}
@@ -77,6 +77,36 @@ def cycle_price(pr, p, phase=None, day=None):
     ph = phase or phase_on(p, day or date.today())
     full = float((plan.get(ph) or {}).get(p.get("bill_cycle") or "yearly") or 0)
     return round(full / max(1, int(plan.get("outlets") or 1)), 2)      # 2-outlet plan: each pump pays its share
+
+
+CYCLE_WORDS = {"monthly": "1 Month", "quarterly": "Quarterly (3 months)", "yearly": "Yearly (12 months)"}
+
+
+def line_desc(pr, cycle, phase, period=None):
+    """Invoice line text, e.g. “FleetPump Software Advanced — Yearly (12 months)” or
+    “FleetPump Software Advanced — Loyalty Renewal — Quarterly (3 months)”. Never the plan's outlet name."""
+    d = (pr.get("product") or DEFAULT["product"]) + (" — Loyalty Renewal" if phase == "loyalty" else "")
+    d += " — " + CYCLE_WORDS.get(cycle, cycle)
+    if period:
+        d += f" ({period[0]:%d %b %Y} – {period[1]:%d %b %Y})"
+    return d
+
+
+def price_options(pr):
+    """Every sellable price for the invoice form: plan × stage × cycle, already split per pump."""
+    out = []
+    for pl in pr["plans"]:
+        n = max(1, int(pl.get("outlets") or 1))
+        for ph in ("first", "loyalty"):
+            for cyc, (lbl, months) in CYCLES.items():
+                full = float((pl.get(ph) or {}).get(cyc) or 0)
+                if full <= 0:
+                    continue
+                out.append({"key": f"{pl['id']}|{ph}|{cyc}", "plan": pl["name"], "phase": ph, "cycle": cyc, "months": months,
+                            "price": round(full / n, 2), "desc": line_desc(pr, cyc, ph),
+                            "label": f"{pl['name']} · {lbl} · {'1st year' if ph == 'first' else 'Loyalty'} — ₹{full / n:,.0f}"
+                                     + (" (½)" if n > 1 else "")})
+    return out
 
 
 def with_gst(pr, amount, charge_gst=True):
