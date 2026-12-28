@@ -376,6 +376,12 @@ def cron_daily():
     sent = (request.headers.get("Authorization") or "").replace("Bearer ", "", 1)
     if not secret or not _s.compare_digest(sent, secret):
         return jsonify({"ok": False, "error": "unauthorized"}), 401
+    from .. import fleet
+    if fleet.is_master() and fleet.is_console():
+        # FleetPump console: billing update to the admin's WhatsApp (expiring / expired pumps, unpaid invoices)
+        from .. import fleet_billing
+        with db.tx() as cur:
+            return jsonify({"ok": True, **fleet_billing.daily(cur)})
     return jsonify({"ok": True, **daily_job()})
 
 

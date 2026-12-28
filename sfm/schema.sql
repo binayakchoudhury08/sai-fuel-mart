@@ -1348,3 +1348,20 @@ CREATE TABLE IF NOT EXISTS pump.access_requests (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS access_requests_pending ON pump.access_requests (status, created_at);
+
+-- ===================== v4.5 FleetPump billing: pricing plans (settings key fleet_pricing), per-pump billing, free pumps
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS bill_plan TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS bill_cycle TEXT NOT NULL DEFAULT 'yearly';
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS bill_start DATE;
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS bill_free BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS bill_free_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS bill_price NUMERIC(12,2) NOT NULL DEFAULT 0;   -- 0 = price from the plan
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS bill_gst BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE pump.fleet_invoices ADD COLUMN IF NOT EXISTS share_token TEXT NOT NULL DEFAULT '';
+-- Sai Fuel Mart is BR LABS' own pump: free, once (the owner can change it later).
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pump.settings WHERE key='fleet_free_seeded') THEN
+        UPDATE pump.fleet_pumps SET bill_free=TRUE, bill_free_note='Our own pump (BR LABS)' WHERE name ILIKE '%sai fuel%';
+        INSERT INTO pump.settings (key, value) VALUES ('fleet_free_seeded', '1');
+    END IF;
+END $$;

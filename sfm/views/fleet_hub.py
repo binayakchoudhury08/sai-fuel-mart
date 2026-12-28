@@ -58,6 +58,8 @@ def overview(cur, pumps):
     sha, msg, when = latest_sha(cur)
     rows, attention = [], []
     mrr = 0.0
+    from ..fleet_billing import pricing as _pricing
+    _pr = _pricing(cur)
     for p in pumps:
         hl = health(p, now)
         left = (p["valid_until"] - today).days if p["valid_until"] else None
@@ -71,11 +73,14 @@ def overview(cur, pumps):
         if left is not None:
             r["expiry_pct"] = max(0, min(100, round(left / 365 * 100)))
         rows.append(r)
-        if p["status"] == "active":
-            mrr += float(p.get("fee_monthly") or 0)
+        if p["status"] == "active" and not p.get("bill_free"):
+            from ..fleet_billing import row as _brow
+            mrr += _brow(_pr, dict(p), today)["monthly"]
         name = p["name"]
         if p["status"] != "active":
             attention.append((p["id"], "stop", f"{name} is suspended", "Open"))
+        elif p.get("bill_free"):
+            pass                                  # free pump (e.g. our own): never chase it for money
         elif left is not None and left < 0:
             attention.append((p["id"], "stop", f"{name}: licence ended {-left} days ago", "Renew"))
         elif left is not None and left <= 30:
@@ -96,7 +101,7 @@ def overview(cur, pumps):
                    WHERE entity = 'fleet_pump' ORDER BY id DESC LIMIT 8""")
     feed = cur.fetchall()
     renewals = sorted(((p, by[p["id"]]["left"]) for p in pumps
-                       if by[p["id"]]["left"] is not None and 0 <= by[p["id"]]["left"] <= 60), key=lambda x: x[1])
+                       if by[p["id"]]["left"] is not None and 0 <= by[p["id"]]["left"] <= 60 and not p.get("bill_free")), key=lambda x: x[1])
     counts = {k: sum(1 for r in rows if r["health"] == k) for k in ("online", "idle", "offline", "never", "new")}
     return {"rows": by, "attention": attention, "mrr": mrr, "arr": mrr * 12, "sha": sha, "sha_msg": msg,
             "sha_when": when, "feed": feed, "renewals": renewals, "counts": counts,

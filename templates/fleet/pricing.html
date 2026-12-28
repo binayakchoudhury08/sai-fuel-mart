@@ -1,0 +1,60 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Pricing{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="grow"><div><h1>Pricing</h1><p>Your FleetPump price list. Every pump on a plan is billed from here: first-12-months price, then the loyalty renewal price.{% if not can_edit %} Only the owner can change it.{% endif %}</p></div></div>
+<a class="btn secondary" href="{{ url_for('fleet.billing') }}">Billing &amp; renewals ›</a></div>
+
+<form method="post" id="pf">{{ hidden() }}
+<fieldset {% if not can_edit %}disabled{% endif %} style="border:0;padding:0;margin:0;min-width:0">
+<section class="panel" style="margin-bottom:16px"><header><h2>Plans</h2><small class="muted">prices per billing cycle, in ₹</small></header>
+<div class="tablewrap"><table class="ptable"><thead>
+<tr><th rowspan="2">Plan</th><th colspan="3" class="grp g1">First 12 months</th><th colspan="3" class="grp g2">Loyalty renewal (after 12 months)</th><th rowspan="2" class="num">Outlets</th><th rowspan="2" class="num">One-time setup</th><th rowspan="2">Pumps</th><th rowspan="2"></th></tr>
+<tr><th class="num g1">Monthly</th><th class="num g1">Quarterly</th><th class="num g1">Yearly</th><th class="num g2">Monthly</th><th class="num g2">Quarterly</th><th class="num g2">Yearly</th></tr></thead>
+<tbody id="plans">
+{% for pl in pr.plans + [{}] %}<tr class="{{ 'tpl' if not pl.id }}" {% if not pl.id and pr.plans %}hidden{% endif %}>
+  <td><input type="hidden" name="p_id" value="{{ pl.id or '' }}"><input name="p_name" value="{{ pl.name or '' }}" placeholder="e.g. Standard" style="min-width:140px">
+      <input name="p_desc" value="{{ pl.desc or '' }}" placeholder="What is included" class="pdesc"></td>
+  {% for ph in ['first', 'loyalty'] %}{% for c in ['monthly', 'quarterly', 'yearly'] %}
+  <td class="num {{ 'g1' if ph == 'first' else 'g2' }}"><input name="p_{{ ph[0] }}_{{ c }}" inputmode="decimal" value="{{ ('%g' % (pl[ph] or {}).get(c, 0)) if pl.id and (pl[ph] or {}).get(c) else '' }}" placeholder="—"></td>{% endfor %}{% endfor %}
+  <td class="num"><input name="p_outlets" inputmode="numeric" value="{{ pl.outlets or 1 }}" style="width:56px"></td>
+  <td class="num"><input name="p_setup" inputmode="decimal" value="{{ ('%g' % pl.setup) if pl.setup else '' }}" placeholder="—"></td>
+  <td>{{ used.get(pl.id, 0) if pl.id else '' }}</td>
+  <td><input type="hidden" name="p_delete" value="0"><button type="button" class="btn small secondary" data-del title="Remove plan">✕</button></td>
+</tr>{% endfor %}
+</tbody></table></div>
+<div style="padding:12px 18px"><button type="button" class="btn small secondary" id="addplan">+ Add plan</button>
+<p class="hint" style="margin:8px 0 0">Leave a cycle empty if you don’t sell it. A pump’s first 12 months count from its <b>billing start date</b>; from month 13 the loyalty price is used automatically. A plan for 2 outlets is shared: each of the owner’s two pumps is billed half.</p></div>
+</section>
+
+<div class="grid2">
+<section class="panel"><header><h2>GST</h2></header><div class="body">
+  <label>GST rate (%)</label><input name="gst_rate" inputmode="decimal" value="{{ '%g' % pr.gst_rate }}">
+  <label class="check" style="margin-top:10px"><input type="checkbox" name="prices_include_gst" value="1" {% if pr.prices_include_gst %}checked{% endif %}> My prices already include GST</label>
+  <label style="margin-top:10px">SAC code on invoices</label><input name="sac" value="{{ pr.sac }}" placeholder="998314">
+  <p class="hint">Each invoice can still be made <b>with GST</b> (CGST+SGST or IGST) or <b>without GST</b>.</p></div></section>
+<section class="panel"><header><h2>Reminders on WhatsApp</h2></header><div class="body">
+  <label>My WhatsApp number</label><input name="admin_whatsapp" inputmode="tel" value="{{ pr.admin_whatsapp[-10:] if pr.admin_whatsapp else '' }}" placeholder="7008246057">
+  <label style="margin-top:10px">Remind me this many days before a pump expires</label><input name="remind_days" value="{{ pr.remind_days|join(', ') }}">
+  <p class="hint">Every morning you get one message with pumps expiring, expired pumps and unpaid invoices. Free pumps are never included.</p></div></section>
+</div>
+<section class="panel" style="margin-top:16px"><header><h2>Offer letter note</h2><small class="muted">optional — printed nowhere, just for you</small></header>
+<div class="body"><textarea name="offer_note" rows="3" placeholder="e.g. Offer letter Dec 2026: …">{{ pr.offer_note or '' }}</textarea></div></section>
+</fieldset>
+{% if can_edit %}<div class="btnrow" style="margin-top:16px"><button class="btn">Save pricing</button></div>{% endif %}
+</form>
+<style>
+.ptable input{min-height:38px;padding:6px 8px}.ptable td.num input{width:96px;text-align:right}
+.ptable .pdesc{margin-top:6px;font-size:.82rem}
+.ptable th.grp{text-align:center;border-bottom:2px solid}.ptable th.g1,.ptable th.grp.g1{color:var(--brand);border-color:var(--brand)}
+.ptable th.g2,.ptable th.grp.g2{color:#0E7C66;border-color:#16A34A}.ptable td.g1{background:#F7F9FF}.ptable td.g2{background:#F5FBF7}
+.ptable tr.gone{opacity:.35}
+</style>
+<script>
+(function(){var body=document.getElementById("plans"),tpl=body.querySelector("tr.tpl");
+ document.getElementById("addplan")&&document.getElementById("addplan").addEventListener("click",function(){
+   if(tpl.hidden){tpl.hidden=false;tpl.querySelector("[name=p_name]").focus();return;}
+   var c=tpl.cloneNode(true);c.querySelectorAll("input").forEach(function(i){if(i.name!=="p_delete")i.value="";});body.appendChild(c);c.querySelector("[name=p_name]").focus();});
+ body.addEventListener("click",function(e){var b=e.target.closest("[data-del]");if(!b)return;var tr=b.closest("tr"),d=tr.querySelector("[name=p_delete]");
+   d.value=d.value==="1"?"0":"1";tr.classList.toggle("gone",d.value==="1");b.textContent=d.value==="1"?"↺":"✕";});
+})();
+</script>
+{% endblock %}

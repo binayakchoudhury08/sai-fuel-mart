@@ -1,3 +1,20 @@
+## 4.5.0 — FleetPump billing, pricing and renewal alerts
+
+- **Pricing** (FleetPump → Pricing, only the owner can change it): the BR LABS offer-letter price list is loaded —
+  1 Outlet ₹3,499 / ₹9,999 / ₹35,699 and 2 Outlets ₹6,499 / ₹18,999 / ₹66,299 (monthly / quarterly / yearly) for the
+  first 12 months, then the loyalty renewal (1 Outlet ₹999 / ₹2,799 / ₹10,199; 2 Outlets ₹1,999 / ₹5,499 / ₹20,399).
+  GST rate, prices with/without GST, SAC code, your WhatsApp number and reminder days.
+- **Billing & renewals**: every pump with its plan, cycle, first-year or loyalty stage (switches automatically after
+  12 months), price per cycle, with GST, valid until, status (expired / expiring / active / free), next-12-months money.
+  Cards: monthly revenue, next 12 months, to collect now, free pumps. One click makes the renewal invoice
+  (CGST+SGST, IGST or without GST). "Remind" opens WhatsApp to the pump owner with the amount.
+- **Free pumps** (Sai Fuel Mart is marked free — our own): never billed, never reminded, not counted as revenue,
+  licence never expires.
+- **Invoices**: real PDF (download or open), "WhatsApp to customer" with a private PDF link, "Send to my WhatsApp".
+- **WhatsApp alerts to 7008246057**: every morning (Vercel Cron) one message with pumps expiring, expired, unpaid
+  invoices and money to collect — needs WA_TOKEN and WA_PHONE_ID in FleetPump's Vercel; until then the button opens
+  WhatsApp with the message ready.
+
 ## 4.4.0 — Pages rebuilt to the reference designs (same colours)
 
 - **Sidebar** grouped like a professional console: Overview · Operations · Sales & credit · Accounts · Staff · Reports ·

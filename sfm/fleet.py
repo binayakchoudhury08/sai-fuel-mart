@@ -52,7 +52,7 @@ def is_console():
     return (os.environ.get("FLEET_CONSOLE") or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-CONSOLE_OK = ("fleet.", "api_fleet.", "auth.", "static", "service_worker", "health", "manifest")
+CONSOLE_OK = ("fleet.", "api_fleet.", "auth.", "static", "service_worker", "health", "manifest", "main.cron_daily")
 
 
 def server():
@@ -244,7 +244,8 @@ def answer(cur, payload):
                  json.dumps(payload.get("stats") or {}), p["id"]))
     profile = {"station_name": p["name"], "brand_tagline": p["tagline"], "station_place": p["place"],
                "station_address": p["address"], "station_phone": p["phone"], "station_gstin": p["gstin"]}
-    out = {"status": p["status"], "valid_until": p["valid_until"].isoformat() if p["valid_until"] else None,
+    # a free pump (e.g. our own Sai Fuel Mart) never expires and never sees a renewal warning
+    out = {"status": p["status"], "valid_until": p["valid_until"].isoformat() if (p["valid_until"] and not p.get("bill_free")) else None,
            "features": p["features"] or {}, "profile": {k: v for k, v in profile.items() if v},
            "message": p["message"] or ""}
     if (payload.get("stats") or {}).get("users") == 0 and p.get("owner_username") and p.get("owner_pw_hash"):

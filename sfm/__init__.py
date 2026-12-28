@@ -12,7 +12,7 @@ from .security import (DuplicateSubmit, ROLE_LABEL, can, check_csrf, csrf_token,
 from .util import UserError, fmt_date, inr, qty, today
 
 log = logging.getLogger("sfm")
-VERSION = "4.4.0"
+VERSION = "4.5.0"
 
 
 def _secret_key():
@@ -70,6 +70,7 @@ def create_app():
     from .views import fleet_ops  # noqa: F401 — adds the launch wizard and the owner's page to fleet_views.bp
     from .views import fleet_hub  # noqa: F401 — console dashboard: live pings, bulk actions, rollout
     from .views import fleet_biz  # noqa: F401 — owners, renewal codes, invoices, updates
+    from .views import fleet_money  # noqa: F401 — pricing, billing board, invoice PDF / WhatsApp
     from .views import bank, books_hub, bowser, custom, loans, loyalty, notify_views, purchases, receipts, store, tanker, taxes
     for bp in (auth.bp, main.bp, day.bp, parties.bp, lube.bp, tanks.bp, tanks.api, staff.bp, reports.bp,
                admin.bp, transport.bp, proofs.bp, messages.bp, wa_views.bp, tally_views.bp,

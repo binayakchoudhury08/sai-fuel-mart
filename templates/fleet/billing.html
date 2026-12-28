@@ -1,0 +1,75 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% from "_art.html" import kcard with context %}{% block title %}Billing &amp; renewals{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="grow"><div><h1>Billing &amp; renewals</h1><p>Which pump pays what, monthly / quarterly / yearly, when it expires and what it will bring in. Free pumps are never billed.</p></div></div>
+<a class="btn secondary" href="{{ url_for('fleet.pricing') }}">Pricing</a>
+<form method="post" action="{{ url_for('fleet.billing_whatsapp') }}" style="display:inline">{{ hidden() }}<button class="btn">Send update to my WhatsApp</button></form></div>
+
+{% if not pr.plans %}<div class="notice" style="margin-bottom:16px"><b>No price list yet.</b> Add your plans in <a href="{{ url_for('fleet.pricing') }}">Pricing</a>, then choose a plan for each pump below.</div>{% endif %}
+{% if not wa_ready %}<div class="notice" style="margin-bottom:16px">Automatic morning messages need WhatsApp keys in this FleetPump’s Vercel (<code>WA_TOKEN</code> and <code>WA_PHONE_ID</code> — the same two as Sai Fuel Mart’s). Until then the button above opens WhatsApp with the message ready to send to +{{ admin_wa or '91…' }}.</div>{% endif %}
+
+<div class="kgrid">
+  {{ kcard('rupee', '#1E4FD8', 'Monthly revenue', '₹' ~ '{:,.0f}'.format(k.mrr), k.n_paying ~ ' paying pump(s)') }}
+  {{ kcard('chart', '#16A34A', 'Next 12 months', '₹' ~ '{:,.0f}'.format(k.next12), 'expected, before GST') }}
+  {{ kcard('bell', '#D7262E', 'To collect now', '₹' ~ '{:,.0f}'.format(k.due30 + k.unpaid), k.n_expired ~ ' expired · ' ~ k.n_due ~ ' due ≤ 30 days', ('₹' ~ '{:,.0f}'.format(k.unpaid) ~ ' unpaid bills') if k.unpaid else '', 'bad') }}
+  {{ kcard('station', '#0E9F9B', 'Free pumps', k.n_free, 'not billed, not counted') }}
+</div>
+
+<nav class="tabs" style="margin-bottom:14px">{% for key, lbl in [('all','All'),('expired','Expired'),('due','Expiring ≤ 30 days'),('ok','Active'),('free','Free'),('noplan','No plan')] %}
+<a href="?show={{ key }}" {% if show == key %}aria-current="page"{% endif %}>{{ lbl }} <small class="muted">{{ all_rows|length if key == 'all' else all_rows|selectattr('state', 'equalto', key)|list|length }}</small></a>{% endfor %}</nav>
+
+<section class="panel"><div class="tablewrap"><table class="btable"><thead><tr><th>Pump</th><th>Plan</th><th>Cycle</th><th>Pricing stage</th><th class="num">Per cycle</th><th class="num">With GST</th><th>Valid until</th><th>Status</th><th class="num">Next 12 months</th><th></th></tr></thead><tbody>
+{% for r in rows %}{% set p = r.p %}
+<tr id="p{{ p.id }}">
+  <td><b><a href="{{ url_for('fleet.pump', pid=p.id) }}">{{ p.name }}</a></b><small class="muted" style="display:block">{{ p.owner_acct or p.owner_name or '—' }}{% if p.place %} · {{ p.place }}{% endif %}</small></td>
+  <td>{% if r.state == 'free' %}<span class="chipst ok">Free</span>{% else %}{{ r.plan.name if r.plan else ('Special price' if p.bill_price|float else (p.plan or '—')) }}{% endif %}</td>
+  <td>{{ '—' if r.state == 'free' else r.cycle_label }}</td>
+  <td>{% if r.state == 'free' %}<small class="muted">{{ p.bill_free_note or 'Not charged' }}</small>{% elif r.phase == 'first' %}<span class="chipst mute" style="background:#EAF0FF;color:var(--brand)">First 12 months</span>{% if r.switch %}<small class="muted" style="display:block">loyalty from {{ r.switch.strftime('%d %b %Y') }}</small>{% endif %}{% else %}<span class="chipst ok">Loyalty renewal</span>{% endif %}</td>
+  <td class="num">{{ '—' if r.state == 'free' else '₹' ~ '{:,.0f}'.format(r.price) }}</td>
+  <td class="num">{% if r.state != 'free' and r.price %}<b>₹{{ '{:,.0f}'.format(r.total) }}</b>{% if not p.bill_gst %}<small class="muted" style="display:block">no GST</small>{% endif %}{% else %}—{% endif %}</td>
+  <td>{{ p.valid_until.strftime('%d %b %Y') if p.valid_until and r.state != 'free' else ('Never' if r.state == 'free' else '—') }}</td>
+  <td>{% if r.state == 'free' %}<span class="chipst ok">Free pump</span>{% elif r.state == 'expired' %}<span class="chipst bad">Expired {{ -r.left }} d ago</span>{% elif r.state == 'due' %}<span class="chipst warn">{{ 'Expires today' if r.left == 0 else 'Expires in ' ~ r.left ~ ' d' }}</span>{% elif r.state == 'ok' %}<span class="chipst ok">Active · {{ r.left }} d</span>{% elif r.state == 'noplan' %}<span class="chipst mute">Choose plan</span>{% else %}<span class="chipst mute">No end date</span>{% endif %}
+    {% if p.status != 'active' %}<span class="chipst bad">Suspended</span>{% endif %}</td>
+  <td class="num">{{ '—' if r.state == 'free' else '₹' ~ '{:,.0f}'.format(r.next12) }}</td>
+  <td class="nowrap">{% if r.state != 'free' and r.price %}
+    <form method="post" action="{{ url_for('fleet.billing_invoice', pid=p.id) }}" class="invq">{{ hidden() }}
+      <select name="gst_mode" aria-label="GST">{% if p.bill_gst %}<option value="cgst_sgst">CGST+SGST</option><option value="igst">IGST</option>{% endif %}<option value="none">Without GST</option>{% if not p.bill_gst %}<option value="cgst_sgst">CGST+SGST</option><option value="igst">IGST</option>{% endif %}</select>
+      {% if r.plan and r.plan.setup %}<label class="check" title="Add one-time setup ₹{{ '%g' % r.plan.setup }}"><input type="checkbox" name="add_setup" value="1"> setup</label>{% endif %}
+      <button class="btn small">Make invoice</button></form>
+    {% set ph = p.owner_acct_phone or p.owner_phone or p.phone %}
+    {% if ph and r.state in ('due','expired') %}<a class="btn small secondary" target="_blank" rel="noopener" href="https://wa.me/{{ ('91' ~ ph[-10:]) }}?text={{ ('Namaste ' ~ (p.owner_name or '') ~ ', your FleetPump licence for ' ~ p.name ~ ((' ended on ' ~ p.valid_until.strftime('%d %b %Y')) if r.state == 'expired' else (' ends on ' ~ p.valid_until.strftime('%d %b %Y'))) ~ '. Renewal (' ~ r.cycle_label ~ '): ₹' ~ '{:,.0f}'.format(r.total) ~ (' incl. GST' if p.bill_gst else '') ~ '. Thank you — BR LABS')|urlencode }}">Remind</a>{% endif %}{% endif %}
+    {% if can_edit %}<button type="button" class="btn small secondary" data-edit="{{ p.id }}">Edit</button>{% endif %}</td>
+</tr>
+{% if can_edit %}<tr class="editrow" id="e{{ p.id }}" hidden><td colspan="10">
+<form method="post" action="{{ url_for('fleet.billing_save', pid=p.id, show=show) }}" class="bform">{{ hidden() }}
+  <label class="check freebox"><input type="checkbox" name="bill_free" value="1" {% if p.bill_free %}checked{% endif %}> <b>Free pump</b> — not charged, no reminders, not counted as revenue, licence never expires</label>
+  <div class="bgrid">
+    <div><label>Why free</label><input name="bill_free_note" value="{{ p.bill_free_note }}" placeholder="e.g. Our own pump"></div>
+    <div><label>Plan</label><select name="bill_plan"><option value="">— choose —</option>{% for pl in pr.plans %}<option value="{{ pl.id }}" {% if pl.id == p.bill_plan %}selected{% endif %}>{{ pl.name }}</option>{% endfor %}</select></div>
+    <div><label>Billing cycle</label><select name="bill_cycle">{% for c, v in cycles.items() %}<option value="{{ c }}" {% if c == p.bill_cycle %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select></div>
+    <div><label>Billing start (month 1)</label><input type="date" name="bill_start" value="{{ p.bill_start.isoformat() if p.bill_start else '' }}"></div>
+    <div><label>Valid until</label><input type="date" name="valid_until" value="{{ p.valid_until.isoformat() if p.valid_until else '' }}"></div>
+    <div><label>Special price per cycle (₹)</label><input name="bill_price" inputmode="decimal" value="{{ ('%g' % p.bill_price) if p.bill_price|float else '' }}" placeholder="empty = plan price"></div>
+    <div><label class="check" style="margin-top:28px"><input type="checkbox" name="bill_gst" value="1" {% if p.bill_gst %}checked{% endif %}> Charge GST</label></div>
+  </div>
+  <div class="btnrow"><button class="btn small">Save</button><button type="button" class="btn small secondary" data-edit="{{ p.id }}">Close</button></div>
+</form></td></tr>{% endif %}
+{% else %}<tr><td colspan="10" class="empty">No pumps here.</td></tr>{% endfor %}
+</tbody></table></div></section>
+
+{% if unpaid %}<section class="panel" style="margin-top:16px"><header><h2>Unpaid invoices</h2><a href="{{ url_for('fleet.invoices') }}">All invoices ›</a></header>
+<div class="tablewrap"><table class="mini"><thead><tr><th>Invoice</th><th>Bill to</th><th>Date</th><th>Due</th><th class="num">Balance</th></tr></thead><tbody>
+{% for i in unpaid %}<tr><td><a href="{{ url_for('fleet.invoice', iid=i.id) }}">{{ i.number }}</a></td><td>{{ i.bill_name }}</td><td>{{ i.inv_date.strftime('%d %b %Y') }}</td>
+<td>{% if i.due_date %}<span class="chipst {{ 'bad' if i.due_date < today else 'warn' }}">{{ i.due_date.strftime('%d %b %Y') }}</span>{% else %}—{% endif %}</td><td class="num"><b>₹{{ '{:,.2f}'.format(i.total|float - i.paid|float) }}</b></td></tr>{% endfor %}
+</tbody></table></div></section>{% endif %}
+
+<section class="panel" style="margin-top:16px"><header><h2>Today’s WhatsApp update</h2><small class="muted">{% if last.at %}last automatic run {{ last.at }} — {{ 'sent' if last.sent else ('nothing to report' if not last.needed else 'not sent (WhatsApp keys missing)') }}{% endif %}</small></header>
+<div class="body"><pre class="wamsg">{{ wa_text }}</pre></div></section>
+<style>
+.btable td{vertical-align:middle}.btable td:first-child{min-width:150px}.nowrap{min-width:250px}.nowrap > *{margin:2px 0}
+.invq{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.invq select{min-height:34px;padding:4px 8px;width:auto;font-size:.82rem}.invq .check{font-size:.78rem;margin:0}
+.editrow td{background:#F7F9FF!important}.bform{padding:6px 4px}.freebox{padding:10px 12px;border:1px dashed #9AB4F5;border-radius:10px;background:#fff;margin-bottom:12px}
+.bgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px 14px;margin-bottom:12px}
+.wamsg{white-space:pre-wrap;font:500 .88rem/1.5 var(--font);background:#ECFDF3;border:1px solid #CDEBDA;border-radius:12px;padding:14px;margin:0}
+</style>
+<script>document.addEventListener("click",function(e){var b=e.target.closest("[data-edit]");if(!b)return;var r=document.getElementById("e"+b.dataset.edit);r.hidden=!r.hidden;});</script>
+{% endblock %}
