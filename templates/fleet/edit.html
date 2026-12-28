@@ -82,13 +82,24 @@ body.dark .fp-nav{background:#0B1328}
 <div><label>Valid until</label><input type="date" name="valid_until" value="{{ (p.valid_until.isoformat() if p.valid_until else '') if p else default_until.isoformat() }}"></div>
 <div><label>Pump's website address</label><input name="site" value="{{ p.last_url if p else '' }}" placeholder="e.g. ram-fuels.vercel.app — after its first deploy"><small class="hint">Paste the pump's Vercel link here when it is live — the owner's login is made only after this.</small></div>
 <div><label>Pump's GitHub repository</label><input name="github_repo" value="{{ p.github_repo if p else '' }}" placeholder="pump's own, e.g. ramfuels/ramfuels-pump"></div>
-<div><label>Plan</label><input name="plan" value="{{ p.plan if p else '' }}" list="plans" placeholder="e.g. Standard"><datalist id="plans"><option value="Basic"><option value="Standard"><option value="Pro"><option value="Enterprise"></datalist></div>
-<div><label>Fee per month (₹)</label><input name="fee_monthly" inputmode="decimal" value="{{ ('%g' % p.fee_monthly) if p and p.fee_monthly else '' }}" placeholder="e.g. 1500"><small class="hint">Shown as revenue on the Fleet page.</small></div>
 <div><label>Message on the lock screen</label><input name="message" value="{{ p.message if p else '' }}" placeholder="e.g. Please pay the yearly fee to restart"></div>
 </div>
 <label class="fp-sw"><input type="checkbox" name="auto_update" value="1" {{ 'checked' if not p or p.auto_update }}><span><b>Get every update automatically</b><small>Untick to keep this pump on the version it runs now (every other pump still updates). Tick again → it gets the newest version at once.</small></span></label>
 <label class="fp-sw"><input type="checkbox" name="existing" value="1" {{ 'checked' if (p and p.existing) or (not p and existing_kind) }}><span><b>Already-running pump</b><small>e.g. Sai Fuel Mart — it only joins FleetPump and keeps its own database, logins and data.</small></span></label>
 <p class="hint">Suspended, or 3 days after “valid until” → lock screen (data stays safe). It warns 7 days before the end.</p></div></section>
+
+<section class="section" id="billing"><header><h2>Billing</h2><small class="muted">prices come from <a href="{{ url_for('fleet.pricing') }}">Pricing</a></small></header><div class="body">
+<label class="fp-sw freesw"><input type="checkbox" name="bill_free" value="1" id="billfree" {{ 'checked' if p and p.bill_free }}><span><b>Free pump — don’t charge</b><small>e.g. our own pump. Never billed, never reminded, not counted as revenue, and its licence never expires.</small></span></label>
+<div class="fields" id="freenote" {% if not (p and p.bill_free) %}hidden{% endif %}><div><label>Why free</label><input name="bill_free_note" value="{{ p.bill_free_note if p else '' }}" placeholder="e.g. Our own pump (BR LABS)"></div></div>
+<div class="fields" id="paybox" {% if p and p.bill_free %}hidden{% endif %}>
+<div><label>Plan</label><select name="bill_plan"><option value="">— choose —</option>{% for pl in plans %}<option value="{{ pl.id }}" {% if p and pl.id == p.bill_plan %}selected{% endif %}>{{ pl.name }}</option>{% endfor %}</select></div>
+<div><label>Billing cycle</label><select name="bill_cycle">{% for c, v in cycles.items() %}<option value="{{ c }}" {% if (p.bill_cycle if p else 'yearly') == c %}selected{% endif %}>{{ v[0] }}</option>{% endfor %}</select></div>
+<div><label>Billing start (month 1)</label><input type="date" name="bill_start" value="{{ (p.bill_start.isoformat() if p.bill_start else '') if p else today_iso }}"><small class="hint">First 12 months at the first-year price, then loyalty renewal.</small></div>
+<div><label>Special price per cycle (₹)</label><input name="bill_price" inputmode="decimal" value="{{ ('%g' % p.bill_price) if p and p.bill_price|float else '' }}" placeholder="empty = plan price"></div>
+<div><label class="check" style="margin-top:28px"><input type="checkbox" name="bill_gst" value="1" {{ 'checked' if not p or p.bill_gst }}> Charge GST</label></div>
+</div></div></section>
+<style>.freesw{border:1px dashed #9AB4F5;border-radius:12px;padding:10px 12px;background:#F7F9FF}</style>
+<script>(function(){var c=document.getElementById("billfree");if(!c)return;c.addEventListener("change",function(){document.getElementById("freenote").hidden=!c.checked;document.getElementById("paybox").hidden=c.checked;});})();</script>
 
 <section class="section" id="features"><header><h2>Features for this pump</h2><small>Daily Closing, nozzles, tanks, credit transport, parties, lube, attendance and reports are always on</small></header><div class="body">
 {% for k, v in FEATURES.items() %}<label class="fp-sw"><input type="checkbox" name="f_{{ k }}" value="1" {{ 'checked' if (p and p.features.get(k, true)) or (not p and k not in OFF) }}>

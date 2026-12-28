@@ -103,7 +103,7 @@ kbd{font:12px ui-monospace,monospace;border:1px solid var(--line);border-bottom-
 <div class="top"><input type="checkbox" name="ids" value="{{ p.id }}" aria-label="Select {{ p.name }}">
 <div style="flex:1;min-width:0"><h3><span class="fh-dot {{ r.health }}" title="{{ r.health }}"></span>{{ p.name }}</h3>
 <div class="meta">{{ p.place or '—' }}{% if p.owner_name %} · {{ p.owner_name }}{% endif %}{% if p.plan %} · {{ p.plan }}{% endif %}</div></div>
-{% if p.fee_monthly %}<span class="fh-tag">₹{{ '{:,.0f}'.format(p.fee_monthly) }}/mo</span>{% endif %}</div>
+{% if p.bill_free %}<span class="fh-tag">Free</span>{% elif p.fee_monthly %}<span class="fh-tag">₹{{ '{:,.0f}'.format(p.fee_monthly) }}/mo</span>{% endif %}</div>
 <div class="fh-row">
 {% if p.status != 'active' %}<span class="fh-tag stop">suspended</span>{% elif r.left is not none and r.left < 0 %}<span class="fh-tag stop">licence ended</span>{% else %}<span class="fh-tag go">licence active</span>{% endif %}
 {% if r.update == 'latest' %}<span class="fh-tag go">newest code</span>{% elif r.update == 'behind' %}<span class="fh-tag warn">update pending</span>{% elif r.update == 'held' %}<span class="fh-tag info">updates held</span>{% endif %}
@@ -133,7 +133,7 @@ kbd{font:12px ui-monospace,monospace;border:1px solid var(--line);border-bottom-
 <td>{{ p.last_seen.strftime('%d %b %H:%M') if p.last_seen else 'never' }}{% if r.stats.last_day %}<br><small>closing {{ r.stats.last_day }}</small>{% endif %}</td>
 <td><small>{{ p.last_version or '—' }}</small><br>{% if r.update == 'latest' %}<span class="fh-tag go">newest</span>{% elif r.update == 'behind' %}<span class="fh-tag warn">behind</span>{% elif r.update == 'held' %}<span class="fh-tag info">held</span>{% endif %}</td>
 <td class="num">{{ '{:,.0f}'.format(r.stats.litres_7d or 0) }}</td>
-<td class="num">{{ ('₹' ~ '{:,.0f}'.format(p.fee_monthly)) if p.fee_monthly else '—' }}</td>
+<td class="num">{{ 'Free' if p.bill_free else (('₹' ~ '{:,.0f}'.format(p.fee_monthly)) if p.fee_monthly else '—') }}</td>
 <td><a class="btn small secondary" href="{{ url_for('fleet.pump', pid=p.id) }}">Open</a></td></tr>{% endfor %}
 </tbody></table></div></div>
 

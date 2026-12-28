@@ -58,11 +58,18 @@ def _form_pump(form):
         raise UserError("Valid until must be a date.")
     out["status"] = "suspended" if form.get("status") == "suspended" else "active"
     out["auto_update"] = form.get("auto_update") == "1"
-    out["plan"] = (form.get("plan") or "").strip()[:40]
+    # billing (prices come from Pricing)
+    from .. import fleet_billing as fb
+    out["bill_free"] = form.get("bill_free") == "1"
+    out["bill_free_note"] = (form.get("bill_free_note") or "").strip()[:120]
+    out["bill_plan"] = (form.get("bill_plan") or "").strip()[:40]
+    out["bill_cycle"] = form.get("bill_cycle") if form.get("bill_cycle") in fb.CYCLES else "yearly"
     try:
-        out["fee_monthly"] = max(0, round(float((form.get("fee_monthly") or "0").replace(",", "")), 2))
+        out["bill_start"] = date.fromisoformat(form["bill_start"]) if form.get("bill_start") else None
+        out["bill_price"] = max(0, round(float((form.get("bill_price") or "0").replace(",", "").replace("₹", "")), 2))
     except ValueError:
-        raise UserError("Monthly fee must be a number.")
+        raise UserError("Billing start must be a date and the special price a number.")
+    out["bill_gst"] = form.get("bill_gst") == "1"
     out["existing"] = form.get("existing") == "1"
     out["features"] = {k: form.get(f"f_{k}") == "1" for k in FEATURES}
     return out
@@ -118,7 +125,7 @@ def new():
                 n = cur.fetchone()["n"]
             if not o:
                 abort(404)
-        return render_template("fleet/edit.html", p=None, FEATURES=FEATURES, OFF=CLIENT_OFF_BY_DEFAULT,
+        return render_template("fleet/edit.html", p=None, FEATURES=FEATURES, OFF=CLIENT_OFF_BY_DEFAULT, **_bill_ctx(),
                                default_until=date.today() + timedelta(days=365), owner=o, pump_no=n + 1,
                                existing_kind=kind == "existing")
     p = _form_pump(request.form)
@@ -133,7 +140,8 @@ def new():
                      json.dumps(p["features"]), p["message"], p["notes"], secrets.token_hex(32),
                      f"{secrets.randbelow(900000) + 100000}", p["existing"], p["wa_owners"], p["site"]))
         pid = cur.fetchone()["id"]
-        cur.execute("UPDATE fleet_pumps SET plan=%s, fee_monthly=%s WHERE id=%s", (p["plan"], p["fee_monthly"], pid))
+        cur.execute("UPDATE fleet_pumps SET bill_free=%s, bill_free_note=%s, bill_plan=%s, bill_cycle=%s, bill_start=%s, bill_price=%s, bill_gst=%s WHERE id=%s",
+                    (p["bill_free"], p["bill_free_note"], p["bill_plan"], p["bill_cycle"], p["bill_start"], p["bill_price"], p["bill_gst"], pid))
         from .fleet_biz import attach_new_pump
         oid = attach_new_pump(cur, pid, request.form)
         if not p["existing"]:
@@ -143,6 +151,13 @@ def new():
     flash(f"“{p['name']}” generated. Next: its Gmail, then its keys, then Launch, then paste its Vercel link. "
           "The owner's login is made on the owner page once every pump has its link.", "success")
     return redirect(url_for("fleet.pump", pid=pid) + ("#kit" if p["existing"] else "#gmail"))
+
+
+def _bill_ctx():
+    from .. import fleet_billing as fb
+    with db.tx() as cur:
+        pr = fb.pricing(cur)
+    return {"plans": pr["plans"], "cycles": fb.CYCLES, "today_iso": date.today().isoformat()}
 
 
 def _pump(cur, pid):
@@ -169,7 +184,9 @@ def pump(pid):
                         (f["name"], f["tagline"], f["place"], f["address"], f["phone"], f["gstin"], f["owner_name"],
                          f["owner_phone"], f["github_repo"], f["auto_update"], f["status"], f["valid_until"],
                          json.dumps(f["features"]), f["message"], f["notes"], f["existing"], f["wa_owners"], f["site"], pid))
-            cur.execute("UPDATE fleet_pumps SET plan=%s, fee_monthly=%s WHERE id=%s", (f["plan"], f["fee_monthly"], pid))
+            if "bill_cycle" in request.form:          # the Billing box was on the form
+                cur.execute("UPDATE fleet_pumps SET bill_free=%s, bill_free_note=%s, bill_plan=%s, bill_cycle=%s, bill_start=%s, bill_price=%s, bill_gst=%s WHERE id=%s",
+                            (f["bill_free"], f["bill_free_note"], f["bill_plan"], f["bill_cycle"], f["bill_start"], f["bill_price"], f["bill_gst"], pid))
             audit(cur, "update", "fleet_pump", pid,
                   f"Fleet: “{f['name']}” saved — {f['status']}, valid until {f['valid_until'] or '—'}, "
                   f"updates {'auto' if f['auto_update'] else 'held'}, off: "
@@ -196,7 +213,7 @@ def pump(pid):
         all_owners = cur.fetchall()
         from .fleet_biz import _renewals
         renewals = _renewals(cur, [p["id"]])
-    return render_template("fleet/edit.html", p=p, FEATURES=FEATURES, OFF=CLIENT_OFF_BY_DEFAULT, owner=owner_,
+    return render_template("fleet/edit.html", p=p, FEATURES=FEATURES, OFF=CLIENT_OFF_BY_DEFAULT, owner=owner_, **_bill_ctx(),
                            all_owners=all_owners, renewals=renewals,
                            kit=_kit(p, request.host_url.rstrip("/"), kit), token=token, repo=_repo(), today=date.today(),
                            keys=keys_of(p), names=pasted_names(), gmail_ideas=gmail_ideas(p["name"]),

@@ -1,3 +1,9 @@
+## 4.5.3 — Free pump / plan when generating a pump
+
+- Generate a pump (and the pump's edit page) has a **Billing** box: "Free pump — don't charge" switch with a reason,
+  or plan, billing cycle, billing start, special price and GST. Replaces the old free-text plan and monthly fee.
+- Pumps list shows "Free" for free pumps.
+
 ## 4.5.2 — Your signature and a PAID stamp on invoices
 
 - Invoices → My signature: sign with finger/mouse (or upload a photo of your signature on paper — the paper is removed).

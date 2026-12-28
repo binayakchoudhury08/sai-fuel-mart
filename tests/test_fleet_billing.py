@@ -148,6 +148,18 @@ check("1 Outlet" not in sql("SELECT lines::text FROM pump.fleet_invoices ORDER B
 check("FleetPump Software Advanced — Loyalty Renewal — Yearly (12 months)" in sql("SELECT lines::text FROM pump.fleet_invoices WHERE id=%s", (inv2[0],))[0][0],
       "invoice line: product — Loyalty Renewal — Yearly")
 
+print("generate a pump: free / plan")
+r = boss.get("/fleet/new?kind=new")
+r = boss.get("/fleet/new")
+r = boss.post("/fleet/new", {"name": "Our Second Pump", "place": "Angul", "valid_until": (today + timedelta(days=365)).isoformat(),
+                             "status": "active", "bill_free": "1", "bill_free_note": "Our own", "bill_cycle": "yearly", "existing": "1"})
+row = sql("SELECT bill_free, bill_free_note FROM pump.fleet_pumps WHERE name='Our Second Pump'")
+check(row and row[0][0] is True and row[0][1] == "Our own", "generate a pump as FREE")
+r = boss.post("/fleet/new", {"name": "Paid New Pump", "valid_until": (today + timedelta(days=365)).isoformat(), "status": "active",
+                             "bill_plan": "1-outlet", "bill_cycle": "quarterly", "bill_start": today.isoformat(), "bill_gst": "1", "existing": "1"})
+row = sql("SELECT bill_free, bill_plan, bill_cycle, bill_gst FROM pump.fleet_pumps WHERE name='Paid New Pump'")
+check(row and row[0] == (False, "1-outlet", "quarterly", True), f"generate a pump with plan + cycle {row}")
+
 print("signature + PAID stamp")
 import base64, io as _io
 from PIL import Image, ImageDraw
