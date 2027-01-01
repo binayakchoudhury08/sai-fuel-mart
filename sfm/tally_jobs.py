@@ -55,10 +55,70 @@ def start_github(job_id):
 PERIOD_RX = r"((?:till|until)\s+.+|this month|last month|month|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{4})?|\d{1,2}[./-]\d{1,2}.*)$"
 
 
-def _split_names(names):
+def _ledgers(cur):
+    """Every ledger name Tally has (LEDGER MASTER of the current workbook)."""
+    try:
+        from .tally_book import Adder
+        from .tally_site import current, masters
+        data, _ = current(cur)
+        return masters(Adder(data))[0] if data else []
+    except Exception:
+        return []
+
+
+def resolve_ledger(cur, said, led=None):
+    """A name as the owner types it (“vns”, “vns logistic”, “SVT”, a website party name) → the Tally ledger.
+    Returns (ledger or None, candidates). Works for every transporter, not only a fixed few."""
+    from .tally_site import name_map, norm
+    said = (said or "").strip()
+    k = norm(said)
+    if not k:
+        return None, []
+    led = _ledgers(cur) if led is None else led
+    parties = name_map(cur).get("party", {})
+    for site, tally in parties.items():                    # a website party already linked to its Tally ledger
+        if norm(site) == k:
+            return tally, [tally]
+    if any(norm(x) == k for x in led):
+        return next(x for x in led if norm(x) == k), []
+    words = re.findall(r"[a-z0-9]+", said.lower())
+
+    def hits_in(names):
+        a = [x for x in names if norm(x).startswith(k)]
+        if a:
+            return a
+        a = [x for x in names if all(any(w2.startswith(w) for w2 in re.findall(r"[a-z0-9]+", x.lower())) for w in words)]
+        return a or [x for x in names if k in norm(x)]
+    hits = hits_in(led)
+    if not hits:                                           # a website party name → its linked Tally ledger
+        for site in hits_in(list(parties)):
+            hits.append(parties[site])
+    if not hits:                                           # website credit party not linked yet: best Tally guess
+        cur.execute("SELECT name FROM parties")
+        from .tally_site import suggest
+        for r in cur.fetchall():
+            if norm(r["name"]).startswith(k) or all(w in r["name"].lower() for w in words):
+                g = parties.get(r["name"]) or suggest(r["name"], led)
+                if g:
+                    hits.append(g)
+    hits = list(dict.fromkeys(hits))
+    return (hits[0] if len(hits) == 1 else None), hits
+
+
+def _split_names(names, cur=None):
+    """“svt osl” → two ledgers; “vns logistic” → ONE ledger (it is one name in Tally)."""
     parts = [p.strip() for p in re.split(r"\s*(?:,|&|\band\b|\+)\s*", names) if p.strip()]
     if len(parts) == 1 and " " in parts[0]:
-        parts = parts[0].split()                        # "svt osl" → two ledgers (each is matched to the LEDGER MASTER)
+        if cur is not None:
+            led = _ledgers(cur)
+            one, hits = resolve_ledger(cur, parts[0], led)
+            if one or hits:
+                return parts                               # the whole phrase is a ledger name
+            words = parts[0].split()
+            if all(resolve_ledger(cur, w, led)[1] for w in words):
+                return words
+            return parts
+        parts = parts[0].split()
     return parts
 
 
@@ -73,7 +133,7 @@ def handle(cur, phone, low, text):
         pass
     m = re.match(r"^tally\s+import\s+(.+?)\s+(?:and|\+|,|with|&)\s+(?:the\s+)?ledgers?\s+(?:of\s+)?(.+?)\s+" + PERIOD_RX, low)
     ml = None if m else re.match(r"^tally\s+ledgers?\s+(.+?)\s+" + PERIOD_RX, low)
-    names = _split_names((m or ml).group(2) if m else ml.group(1)) if (m or ml) else []
+    names = _split_names((m or ml).group(2) if m else ml.group(1), cur) if (m or ml) else []
     if m or (ml and len(names) > 1):
         period = (m or ml).group(3) if m else ml.group(2)
         replies = []
@@ -199,19 +259,12 @@ def _handle_one(cur, phone, low, text):
             return "Give an end date, e.g. *OSL ledger till 30th Oct 2026*."
         first = w[1].replace(day=1)
         last = w[1] if cutoff else first.replace(day=calendar.monthrange(first.year, first.month)[1])
-        from .tally_site import current, masters, name_map, norm
         said = ml.group(1).strip()
-        ledger = name_map(cur).get("party", {}).get(said)
-        data, _ = current(cur)
-        if not ledger and data:
-            from .tally_book import Adder
-            led = masters(Adder(data))[0]
-            hits = [x for x in led if norm(x).startswith(norm(said))] or [x for x in led if norm(said) in norm(x)]
-            if len(hits) > 1:
-                return "Which ledger? " + ", ".join(hits[:10])
-            ledger = hits[0] if hits else None
+        ledger, hits = resolve_ledger(cur, said)
+        if not ledger and len(hits) > 1:
+            return "Which ledger? " + ", ".join(hits[:10]) + f"\nSend e.g. *{hits[0]} ledger {ml.group(2)}*"
         if not ledger:
-            return f"No Tally ledger matches “{said}”. Write the name as in Tally."
+            return f"No Tally ledger matches “{said}”. Write the name as in Tally (or its first word)."
         params = {"ledger": ledger, "from": first.isoformat(), "to": last.isoformat()}
         kind, what = "ledger", f"ledger {ledger} {first:%d/%m} – {last:%d/%m} as PDF"
     # The same request already waiting or running (e.g. an earlier try still waiting for its PIN) is not added again.

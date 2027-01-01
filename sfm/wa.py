@@ -885,9 +885,17 @@ def handle(cur, phone, user, msg):
         if dm:                                       # "tally ledger 15 dec" — a date but no party: ask for it
             save_state(cur, phone, {"mode": "tally_ledger_party", "when": dm.group(1)}, touch=True)
             return f"Which ledger party for *{dm.group(1)}*? (e.g. OSL, SVT, R.K.)"
-        if state.get("mode") == "tally_ledger_party" and not re.match(r"^(tally|check|menu|stop|cancel)\b", low):
+        lm = re.fullmatch(r"ledger\s+(?:of\s+|for\s+)?(.+?)(?:\s+pdf)?", low)
+        if lm and not dm:                            # “ledger vns dec 2026”, “ledger vns logistic” → tally ledger …
+            rest = lm.group(1)
+            has_period = re.search(r"\b(?:till|until|this month|last month|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\d{1,2}[./-]\d{1,2}", rest)
+            low = f"tally ledger {rest}{'' if has_period else ' this month'} pdf"
+        elif state.get("mode") == "tally_ledger_party" and not re.match(r"^(tally|check|menu|stop|cancel)\b", low):
             low = "tally ledger " + low + " " + (state.get("when") or "this month") + " pdf"
-        alias = re.fullmatch(r"(.+?)\s+ledger(?:\s+((?:till|until)\s+.+?))?(?:\s+pdf)?", low)
+        # “vns ledger dec 2026”, “vns logistic ledger till 15 dec”, “svt ledger”, “vns ledger of december” → tally ledger …
+        alias = re.fullmatch(r"(.+?)\s+ledger(?:\s+(?:of|for)\b)?(?:\s+((?:till|until)\s+.+?|this month|last month|"
+                             r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{2,4})?|"
+                             r"\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?))?(?:\s+pdf)?", low)
         if alias and not low.startswith(("tally ", "excel ", "add ")):
             low = f"tally ledger {alias[1]} {alias[2] or 'this month'} pdf"
     # Explicit remote-Tally commands must precede workbook normalization,

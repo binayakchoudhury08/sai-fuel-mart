@@ -1,3 +1,10 @@
+## 4.5.4 — WhatsApp ledger PDF for every transporter
+
+- "Vns ledger dec 2026", "VNS logistic ledger dec 2026", "ledger vns dec 2026", "vns ledger till 15 dec 2026" all work.
+- The name is searched in every Tally ledger (and website parties linked to Tally), by first word, several words or
+  initials — not only SVT / OSL. A multi-word name stays one ledger; "svt osl" is still two. If the name fits several
+  ledgers, the bot lists them.
+
 ## 4.5.3 — Free pump / plan when generating a pump
 
 - Generate a pump (and the pump's edit page) has a **Billing** box: "Free pump — don't charge" switch with a reason,

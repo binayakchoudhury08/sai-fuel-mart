@@ -39,8 +39,8 @@ def send(text):
     return SENT[b0:]
 A = {"x-cron-secret": "agentsecret"}
 print("Start from WhatsApp")
-out = send("tally import 1/11 to 1/11")
-check(out and "Tally job #" in out[0] and "secure PIN" in out[0], f"“tally import 1/11 to 1/11” → robot started, asks for PIN: {out[0][:90] if out else ''}")
+out = send("tally import 1/11/2026 to 1/11/2026")
+check(out and "Tally job #" in out[0] and "secure PIN" in out[0], f"“tally import 1/11/2026 to 1/11/2026” → robot started, asks for PIN: {out[0][:90] if out else ''}")
 check(DISPATCH and DISPATCH[-1][0].endswith("/repos/binayak/sai-fuel-mart/actions/workflows/tally-agent.yml/dispatches") and DISPATCH[-1][2]["Authorization"] == "Bearer ghp_test",
       "GitHub Actions started with the job id")
 jid = int(DISPATCH[-1][1]["inputs"]["job_id"])
@@ -77,9 +77,9 @@ b0 = len(SENT)
 cl.post(f"/api/tally/job/{jid}/step", json={"step": "import_verified", "message": "Verified result", "done": True, "png": png,
     "evidence": {"filename": f"SFM_Tally_Import_01-11-2026_to_01-11-2026_job{jid}.xml", "counts": {"created": 25, "altered": 0, "errors": 0, "ignored": 0}}}, headers=A)
 c.execute("SELECT state FROM pump.tally_jobs WHERE id=%s", (jid,)); check(c.fetchone()[0] == "done" and any("✅" in s for s in SENT[b0:]), "job marked done; owner told")
-n0 = len(DISPATCH); out = send("tally import 1/11 to 1/11")
+n0 = len(DISPATCH); out = send("tally import 1/11/2026 to 1/11/2026")
 check(len(DISPATCH) == n0 and out and "may have been partially imported" in out[0], "same dates again → refused (no duplicate vouchers in Tally)")
-out = send("tally import again 1/11 to 1/11"); check(len(DISPATCH) == n0 + 1, "“tally import again …” → allowed on purpose")
+out = send("tally import again 1/11/2026 to 1/11/2026"); check(len(DISPATCH) == n0 + 1, "“tally import again …” → allowed on purpose")
 cl.post(f"/api/tally/job/{DISPATCH[-1][1]['inputs']['job_id']}/claim", headers=A)
 send("111111"); cl.get(f"/api/tally/job/{DISPATCH[-1][1]['inputs']['job_id']}/wait/pin", headers=A)
 cl.post(f"/api/tally/job/{DISPATCH[-1][1]['inputs']['job_id']}/step", json={"step": "x", "message": "stop", "failed": True}, headers=A)
@@ -89,8 +89,28 @@ c.execute("SELECT kind, params FROM pump.tally_jobs WHERE id=%s", (jid2,)); kind
 check(kind == "ledger" and params["ledger"] == "SVT LOGISTICS" and params["from"].endswith("-01"), f"“tally ledger svt this month” → the Tally ledger SVT LOGISTICS {params}")
 b0 = len(SENT); cl.post(f"/api/tally/job/{jid2}/file", data={"file": (io.BytesIO(b"%PDF-1.4 test"), "SVT_LOGISTICS_011126_031126.pdf")}, headers=A, content_type="multipart/form-data")
 check(any(s.startswith("DOCUMENT:") for s in SENT[b0:]), "the ledger PDF is delivered to WhatsApp")
+print("Any transporter's ledger, any word order")
+from sfm import db as _db
+LED = ["SVT LOGISTICS", "OSL LOGISTICS", "VNS LOGISTICS PVT LTD", "VISHNU TRANSPORT", "R.K. ROADLINES", "MAA TARINI CARRIERS"]
+with app.app_context():
+    with _db.tx() as cur_:
+        for said, want in (("vns", "VNS LOGISTICS PVT LTD"), ("vns logistic", "VNS LOGISTICS PVT LTD"), ("VNS Logistics", "VNS LOGISTICS PVT LTD"),
+                           ("rk", "R.K. ROADLINES"), ("maa tarini", "MAA TARINI CARRIERS"), ("vishnu", "VISHNU TRANSPORT")):
+            got, _h = tj.resolve_ledger(cur_, said, LED)
+            check(got == want, f"“{said}” → {want} (got {got})")
+        got, hits = tj.resolve_ledger(cur_, "v", LED)
+        check(got is None and len(hits) == 2, f"“v” is two ledgers → asks which ({hits})")
+        _orig = tj._ledgers; tj._ledgers = lambda cur: LED
+        check(tj._split_names("vns logistic", cur_) == ["vns logistic"], "“vns logistic” stays ONE ledger")
+        check(tj._split_names("svt osl", cur_) == ["svt", "osl"], "“svt osl” is still two ledgers")
+        tj._ledgers = _orig
+for msg in ("Vns ledger dec 2026", "Vns logistic ledger dec 2026", "vns ledger till 15 dec 2026", "ledger vns dec 2026"):
+    out = send(msg)
+    check(out and "didn't understand" not in out[0], f"“{msg}” is understood: {out[0][:70] if out else ''}")
+send("stop")
+
 print("Blocked XML never starts the robot")
 c.execute("INSERT INTO pump.tally_books (data, note) SELECT data, 'copy' FROM pump.tally_books ORDER BY id DESC LIMIT 1")
-n0 = len(DISPATCH); out = send("tally import 5/12 to 5/12")
+n0 = len(DISPATCH); out = send("tally import 5/12/2026 to 5/12/2026")
 check(len(DISPATCH) == n0 and out and ("blocked" in out[0] or "Not starting" in out[0]), f"no rows for that date → not started: {out[0][:70] if out else ''}")
 print(); print("FAILED:" if FAILS else "ALL TALLY-AGENT CHECKS PASSED", len(FAILS) or ""); [print(" -", f) for f in FAILS]
